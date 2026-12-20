@@ -1,0 +1,18 @@
+{
+  "name": "codex-to-dsh-agent-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Experimental standalone DSH session reader. Requires explicit approval before host installation.",
+  "exports": {
+    ".": "./index.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
