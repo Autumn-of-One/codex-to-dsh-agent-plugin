@@ -156,7 +156,8 @@ tool_timeout_sec = 43800
 | --- | --- | --- |
 | `dsh_list_sessions` | 无 | 返回会话列表，`running` 表示是否正在运行 |
 | `dsh_read_session` | `sessionId`, `limit?` | 读取最近 1～100 条事件，默认 20 条。事件数与对话轮数不同 |
-| `dsh_send_task` | `sessionId`, `task`, `timeoutSec?` | 排队发送任务，等待对应回合结束 |
+| `dsh_send_task` | `sessionId`, `task`, `timeoutSec?` | 排队发送任务，等待中途请求或回合结束 |
+| `dsh_respond` | `sessionId`, `eventId`, `answers?`, `decision?` | 回答原生提问、处理单次授权或交回桌面 |
 | `dsh_create_test_session` | `cwd`, `task`, `timeoutSec?` | 创建测试会话并立即执行任务 |
 | `dsh_watch_session` | `sessionId` | 持续监听当前未完成回合和后续回合 |
 | `dsh_wait_event` | `sessionId?`, `requestId?`, `timeoutSec?` | 等待匹配的未确认结果，建议指定请求或会话 |
@@ -164,6 +165,21 @@ tool_timeout_sec = 43800
 | `dsh_ack_event` | `eventId` | 确认已审阅的结果，从待确认列表移除 |
 | `dsh_list_watches` | 无 | 查看仍在监听的任务、持续监听和读取错误 |
 | `dsh_unwatch_session` | `sessionId`, `requestId?` | 省略请求 ID 时停止该会话的持续监听，指定时移除对应任务监听 |
+
+### 中途提问与单次授权
+
+监听期间，DSH 新发出的原生交互请求会让发送或等待工具提前返回。持续监听覆盖该会话后续回合，任务监听只匹配对应请求。普通文本里的问句仍按正常回复处理。
+
+1. 收到 `waiting_input` 时，Codex 根据原任务自行决定常规问题。调用 `dsh_respond`，使用返回的会话和事件 ID，每个问题回答一次。选项使用原标签，自由输入用空的 `selected` 数组和 `custom` 文本。
+
+   ```json
+   {"sessionId":"<会话 ID>","eventId":"<事件 ID>","answers":[{"id":"color","selected":["Green"]}]}
+   ```
+
+2. 收到 `waiting_approval` 时，核对工具、原因和用户已授权的范围。用相同的两个 ID 和 `decision` 字段提交 `allowed-once` 或 `rejected`。信息不足或涉及新增授权时，用 `desktop` 交回 DSH 桌面。提问也可交回桌面。
+3. 回复后用原 `requestId` 调用 `dsh_wait_event`，持续监听可用 `sessionId`。不要重发任务。只对最终结果调用 `dsh_ack_event`。
+
+交互请求仅在当前 DSH 进程中有效。两分钟内无人回答、停止相关监听或插件正常关闭时，插件将请求交给后续处理器。DSH 自身可能提前取消或超时。升级后请重新加载 Codex 的 MCP 服务，让新工具可用。
 
 ### 超时后如何继续
 

@@ -18,15 +18,21 @@ function tool(name, path, description, properties, required = []) {
 }
 const timeoutSec = { type: 'number', minimum: 1, maximum: maxWaitSec, default: maxWaitSec };
 const tools = [
+  tool('dsh_respond', '/events/respond', 'Resolve waiting_input with answers for every question id (selected labels or custom text), or waiting_approval with allowed-once or rejected. Decide routine questions within user scope. Never expand permissions. Use desktop to defer. Continue dsh_wait_event with original requestId.', {
+    sessionId: string, eventId: string,
+    decision: { type: 'string', enum: ['allowed-once', 'rejected', 'desktop'] },
+    answers: { type: 'array', items: { type: 'object', required: ['id', 'selected'],
+      properties: { id: string, selected: { type: 'array', items: string }, custom: string }, additionalProperties: false } },
+  }, ['sessionId', 'eventId']),
   tool('dsh_watch_session', '/watches/add', 'Monitor current and future DSH turns. Follow with dsh_wait_event.', { sessionId: string }, ['sessionId']),
-  tool('dsh_wait_event', '/events/wait', 'Wait for a persistent DSH result. Repeat on timeout without resending. Review then acknowledge eventId.', { ...filter, timeoutSec }),
+  tool('dsh_wait_event', '/events/wait', 'Wait for a persistent DSH result. Repeat on timeout without resending. For waiting_input or waiting_approval use dsh_respond, then resume waiting. Only acknowledge final results.', { ...filter, timeoutSec }),
   tool('dsh_get_events', '/events/get', 'Read unacknowledged DSH results after reconnect.', filter),
   tool('dsh_ack_event', '/events/ack', 'Acknowledge a reviewed DSH result.', { eventId: string }, ['eventId']),
   tool('dsh_unwatch_session', '/watches/remove', 'Stop continuous watch or specify requestId to stop one pending task.', filter, ['sessionId']),
   tool('dsh_list_watches', '/watches/list', 'List pending DSH watches and read errors.', {}),
   { name: 'dsh_list_sessions', description: 'List DSH sessions and their current running state.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'dsh_read_session', description: 'Read recent event records from a selected DSH session.', inputSchema: { type: 'object', properties: { sessionId: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, required: ['sessionId'], additionalProperties: false } },
-  { name: 'dsh_send_task', description: 'Send a task to an explicitly selected DSH session and wait for the new turn to finish. On timeout continue dsh_wait_event by requestId. Review and acknowledge eventId.', inputSchema: { type: 'object', properties: { sessionId: { type: 'string' }, task: { type: 'string' }, timeoutSec }, required: ['sessionId', 'task'], additionalProperties: false } },
+  { name: 'dsh_send_task', description: 'Send a task to an explicitly selected DSH session and wait for the new turn to finish. On timeout continue dsh_wait_event by requestId. Use dsh_respond for waiting_input or waiting_approval. Acknowledge only final results.', inputSchema: { type: 'object', properties: { sessionId: { type: 'string' }, task: { type: 'string' }, timeoutSec }, required: ['sessionId', 'task'], additionalProperties: false } },
   { name: 'dsh_create_test_session', description: 'Create an isolated DSH session in the specified working directory, send a test task, and wait for completion.', inputSchema: { type: 'object', properties: { cwd: { type: 'string' }, task: { type: 'string' }, timeoutSec }, required: ['cwd', 'task'], additionalProperties: false } },
 ];
 

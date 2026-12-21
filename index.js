@@ -190,6 +190,7 @@ export async function startAgentBridge(ctx, config = {}) {
     if (!Array.isArray(data?.events)) throw new Error('Session events unavailable');
     return data.events;
   });
+  watcher.enableInteractions();
   const server = createServer(async (request, response) => {
     const client = new AbortController();
     response.once('close', () => client.abort());
