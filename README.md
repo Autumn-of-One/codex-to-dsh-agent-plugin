@@ -4,7 +4,7 @@
 
 例如，你可以让 Codex 先写验收条件，交给 DSH 查找测试失败的原因。DSH 返回分析后，Codex 可以对照源码复核，在你授权的范围内继续派发修复任务。每一轮都能沿用同一个 DSH 会话和上下文。
 
-**已安装的用户**可以直接跳到[第一次使用](#第一次使用)。新用户请先完成 DSH 和 Codex 两端的配置。
+[让 AI 安装](#安装) · [第一次使用](#第一次使用)
 
 ## 功能与边界
 
@@ -27,96 +27,13 @@
 
 ## 安装
 
-以下步骤适用于 Windows、PowerShell 和 DSH 桌面端的 `desktop` 配置。示例假定 Codex 与 DSH 在同一台电脑、同一用户下运行。其他平台和自定义配置目录需要自行调整路径。
+在安装了 DSH 桌面端的 Windows 电脑上，把下面这段话发给 Codex 或其他能操作本机的 AI。
 
-### 1. 检查环境并获取源码
-
-需要 Git、Node.js、支持 MCP 的 Codex，以及可以正常对话的 DSH 桌面端。以下步骤在 Node.js 26 环境下验证过。项目使用 Node.js 内置模块，无需安装第三方 npm 依赖。
-
-在准备存放项目的父目录打开 PowerShell，执行以下命令。后续命令沿用这个窗口。
-
-```powershell
-git --version
-node --version
-git clone https://github.com/Autumn-of-One/codex-to-dsh-agent-plugin.git
-Set-Location -LiteralPath .\codex-to-dsh-agent-plugin
-$repo = (Get-Location).Path
-node --test
+```text
+请帮我安装 https://github.com/Autumn-of-One/codex-to-dsh-agent-plugin
+请阅读仓库根目录的 INSTALL.md，按说明检查环境，备份现有配置，接入 DSH 和 Codex。
+确认 DSH 空闲后再重启。安装完成后列出未归档会话验证连接，不要发送任务。
 ```
-
-测试通过后再继续。若已有本地仓库，进入仓库根目录并设置 `$repo` 即可。
-
-### 2. 将插件接入 DSH 桌面端
-
-先启动一次 DSH，让它初始化桌面配置。确认没有任务正在运行后，从应用菜单退出 DSH。下面的命令会备份桌面配置并创建一个目录联接（Junction），让 DSH 加载当前仓库中的源码。
-
-```powershell
-$desktop = Join-Path $HOME '.dsh\profiles\desktop'
-$patch = Join-Path $desktop 'cordis.patch.yml'
-$local = Join-Path $desktop 'node_modules\@local'
-$link = Join-Path $local 'dsh-agent-plugin'
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-if (!(Test-Path -LiteralPath $patch -PathType Leaf)) { throw '请先确认 DSH 桌面配置路径' }
-if (Test-Path -LiteralPath $link) { throw '插件路径已存在，请先检查现有目录或联接' }
-Copy-Item -LiteralPath $patch -Destination "$patch.bak-$stamp" -ErrorAction Stop
-if (!(Test-Path -LiteralPath $local)) { New-Item -ItemType Directory -Path $local | Out-Null }
-New-Item -ItemType Junction -Path $link -Target $repo
-Get-Item -LiteralPath $link | Select-Object LinkType, Target
-```
-
-打开 `$patch` 指向的 **DSH 桌面配置文件**，在顶层列表末尾追加下面一项。若已存在同名条目，核对并更新原条目，避免重复加载。仓库根目录的 `cordis.patch.yml` 仅包含空插入项，请保留宿主原配置。
-
-```yaml
-- insert:
-    - id: dsh-agent-plugin
-      name: "@local/dsh-agent-plugin"
-      config:
-        approved: true
-        port: 47839
-        portFallback: true
-```
-
-`approved: true` 表示允许该插件读取会话并提交任务。请先审阅源码，确认信任当前仓库。重新启动 DSH 后执行以下检查，避免打印包含访问令牌的完整文件。
-
-```powershell
-$discovery = Join-Path $HOME '.dsh\dsh-agent-plugin.json'
-Get-Content -LiteralPath $discovery -Raw | ConvertFrom-Json |
-    Select-Object host, port, pid, startedAt
-```
-
-正常情况下会看到本机回环地址、实际端口、进程 ID 和启动时间。若文件来自旧进程，以后面的会话列表测试为准。
-
-### 3. 在 Codex 注册 MCP 服务
-
-先获取这台电脑上的两个绝对路径。已有 Codex 配置时先备份。
-
-```powershell
-$node = (Get-Command node.exe).Source
-$server = Join-Path $repo 'mcp-server.mjs'
-$node
-$server
-$config = Join-Path $HOME '.codex\config.toml'
-if (Test-Path -LiteralPath $config) {
-    Copy-Item -LiteralPath $config -Destination "$config.bak-$stamp" -ErrorAction Stop
-}
-```
-
-打开 `~/.codex/config.toml`，添加以下配置。**将两条示例路径替换为上一步输出的值**。若已有 `[mcp_servers.dsh_agent]`，直接更新该节。TOML 单引号字符串可直接使用 Windows 反斜杠。
-
-```toml
-[mcp_servers.dsh_agent]
-command = 'C:\Program Files\nodejs\node.exe'
-args = ['C:\Projects\codex-to-dsh-agent-plugin\mcp-server.mjs']
-tool_timeout_sec = 43800
-```
-
-保存后重新启动 Codex 或重新加载 MCP 服务。DSH 应保持运行。可先在项目目录手动检查工具清单。
-
-```powershell
-'{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & $node $server
-```
-
-应返回 10 个工具。此命令只验证 MCP 服务可以启动，下一步再检查 DSH 连接。
 
 ## 第一次使用
 
@@ -257,7 +174,7 @@ Codex ── MCP 标准输入输出 ── mcp-server.mjs
 
 | 现象 | 检查方法 |
 | --- | --- |
-| Codex 找不到工具 | 检查 Node.js 和 `mcp-server.mjs` 的绝对路径，运行上面的 `tools/list` 示例，重新加载 Codex |
+| Codex 找不到工具 | 检查 Node.js 和 `mcp-server.mjs` 的绝对路径，运行[安装指南](./INSTALL.md)中的 `tools/list` 示例，重新加载 Codex |
 | 工具存在但连接失败 | 检查 DSH 是否已启动，目录联接是否指向仓库根目录，桌面配置是否启用插件，两端是否读取同一连接文件 |
 | 会话列表与侧栏不同 | 检查是否已归档、是否为子会话。未分组且无法读取来源的会话可能被过滤 |
 | DSH 已结束但没收到结果 | 先查未确认事件，再查监听错误和会话历史。若出现 `readSession` 未就绪错误，等 DSH 启动完成后核对历史，再为后续回合建立监听 |
