@@ -89,4 +89,6 @@ tool_timeout_sec = 43800
 '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & $node $server
 ```
 
-当前版本应返回 11 个工具，包括 `dsh_respond`。接着调用 `dsh_list_sessions` 列出未归档会话，确认 DSH 连接正常。安装验证无需向会话发送任务。
+当前版本应返回 15 个工具，包括 `dsh_topics` 和 `dsh_delegate`。接着调用 `dsh_list_sessions` 列出未归档会话，确认 DSH 连接正常。事项 Agent 的使用方式见 [事项 Agent 使用说明](./TOPIC-AGENTS.md)。
+
+事项 Agent 使用独立 DSH headless profile，不改变桌面插件配置。默认事项数据库位于用户目录 `.dsh/dsh-agent-trial`，保留该目录可复用事项和子会话。

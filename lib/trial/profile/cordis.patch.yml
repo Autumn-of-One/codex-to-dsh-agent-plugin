@@ -1,0 +1,82 @@
+- id: llm-pi-ai
+  config:
+    providers:
+      magpie:
+        displayName: DSH Trial
+        api: openai-completions
+        baseURL: !!js process.env.TRIAL_ENDPOINT
+        apiKeyEnv: TRIAL_PROVIDER_KEY
+        compat:
+          thinkingFormat: deepseek
+        models:
+        - id: antdigital/deepseek-v4.1-flash-1214
+          name: deepseek-v4.1-flash-1214 · antdigital
+          contextWindow: 1000000
+          maxTokens: 128000
+          input:
+            - text
+            - image
+          reasoningEfforts:
+            low: low
+            medium: medium
+            high: high
+- id: agent-default-model
+  config:
+    provider: magpie
+    model: antdigital/deepseek-v4.1-flash-1214
+    reasoningEffort: medium
+- id: subagent
+  config:
+    maxActiveSubagents: 3
+- id: headless-runner
+  disabled: true
+- insert:
+    - id: trial-worker
+      name: '@local/probe'
+
+- id: tool-plugin-manager
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-fs-search
+  disabled: false
+- id: skill-filesystem
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: command-goal
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: plan-mode
+  disabled: true
+- id: compaction-basic
+  disabled: false
+- id: command-compact
+  disabled: true
+- id: tool-result-pruner
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: agent-instructions
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: session-title-llm
+  disabled: true
+- id: agent-preset-registry
+  disabled: false

@@ -4,20 +4,37 @@ import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { trial } from './lib/trial/controller.mjs';
 
 const discoveryFile = process.env.DSH_AGENT_PLUGIN_FILE || join(homedir(), '.dsh', 'dsh-agent-plugin.json');
 const routes = new Map([
   ['dsh_list_sessions', '/sessions/list'], ['dsh_read_session', '/sessions/read'],
   ['dsh_send_task', '/tasks/send'], ['dsh_create_test_session', '/sessions/create-test'],
+  ['dsh_topics', 'trial/topics'], ['dsh_delegate', 'trial/delegate'],
+  ['dsh_trial_status', 'trial/status'], ['dsh_trial_review', 'trial/review'],
 ]);
 const string = { type: 'string', minLength: 1 };
+const projectPath = { type: 'string', minLength: 1, description: 'Absolute project directory for persistent topic work.' };
 const filter = { sessionId: string, requestId: string };
 function tool(name, path, description, properties, required = []) {
   routes.set(name, path);
   return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } };
 }
 const timeoutSec = { type: 'number', minimum: 1, maximum: maxWaitSec, default: maxWaitSec };
+const trialJob = { type:'object',additionalProperties:false,required:['topic','task'],properties:{
+  topic:{...string,description:'Persistent responsibility name or existing alias.'},
+  task:{...string,description:'Current request and acceptance criteria.'},
+  create:{type:'boolean',description:'True only for a new responsibility after checking dsh_topics.'},
+  aliases:{type:'array',items:string},requirements:{type:'string',description:'Durable user-confirmed topic requirements.'},
+  edit:{type:'boolean',description:'Allow file edits for this job when user-authorized.'},
+  independent:{type:'boolean',description:'Opt into parallel dispatch only for fully independent work.'},
+  files:{type:'array',items:string,description:'Exact relative paths. Required for parallel execution.'},
+} };
 const tools = [
+  tool('dsh_topics','trial/topics','List persistent topic responsibilities for a project. Check before routing and reuse existing owners.',{root:projectPath},['root']),
+  tool('dsh_delegate','trial/delegate','Dispatch to persistent DSH topic agents. Default serial. Use a fresh requestId and check status before retrying. root is the absolute project path.',{root:projectPath,edit:{type:'boolean',description:'Enable edits if the user authorized file changes.'},requestId:string,jobs:{type:'array',items:trialJob,minItems:1,maxItems:30}},['root','requestId','jobs']),
+  tool('dsh_trial_status','trial/status','Inspect request state, file writes, backups and actual file contents before resuming.',{root:projectPath,requestId:string},['root','requestId']),
+  tool('dsh_trial_review','trial/review','After checking interrupted work and current files, unblock a reviewed request. Never replays work.',{root:projectPath,requestId:string,reviewed:{type:'boolean',const:true}},['root','requestId','reviewed']),
   tool('dsh_respond', '/events/respond', 'Resolve waiting_input with answers for every question id (selected labels or custom text), or waiting_approval with allowed-once or rejected. Decide routine questions within user scope. Never expand permissions. Use desktop to defer. Continue dsh_wait_event with original requestId.', {
     sessionId: string, eventId: string,
     decision: { type: 'string', enum: ['allowed-once', 'rejected', 'desktop'] },
@@ -86,7 +103,7 @@ input.on('line', async (line) => {
   try {
     switch (message.method) {
       case 'initialize':
-        return ok(id, { protocolVersion: message.params?.protocolVersion || '2025-03-26', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'dsh-agent-plugin', version: '0.1.0' } });
+        return ok(id, { protocolVersion: message.params?.protocolVersion || '2025-03-26', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'dsh-agent-plugin', version: '0.2.0' } });
       case 'notifications/initialized':
       case 'initialized':
         return;
@@ -106,7 +123,9 @@ input.on('line', async (line) => {
         const path = routes.get(message.params?.name);
         if (!path) return fail(id, -32602, 'Unknown tool');
         if (['/tasks/send', '/sessions/create-test', '/events/wait'].includes(path)) args.timeoutSec = waitSeconds(args.timeoutSec);
-        const result = await call(path, args);
+        const result = path.startsWith('trial/')
+          ? await trial(message.params.name,args,{root:args.root,edit:args.edit===true})
+          : await call(path, args);
         return ok(id, { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: result.ok === false });
       }
       default:

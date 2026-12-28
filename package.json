@@ -1,9 +1,9 @@
 {
   "name": "codex-to-dsh-agent-plugin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Experimental standalone DSH session reader. Requires explicit approval before host installation.",
+  "description": "Codex MCP bridge and persistent DSH topic-agent scheduler.",
   "exports": {
     ".": "./index.js"
   },

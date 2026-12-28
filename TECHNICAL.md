@@ -4,6 +4,8 @@
 
 ## 工具参考
 
+事项 Agent 工具按项目绝对路径保存独立的长期 DSH 父子会话，详见 [事项 Agent 使用说明](./TOPIC-AGENTS.md)。
+
 三个名称各有用途。克隆仓库时使用 `codex-to-dsh-agent-plugin`，DSH 通过 `@local/dsh-agent-plugin` 加载插件，Codex 通过 `dsh_agent` 调用 MCP 服务。升级时保留后两个标识即可。
 
 表中带 `?` 的参数可省略。路径使用绝对路径，时间单位为秒。
