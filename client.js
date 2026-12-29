@@ -96,7 +96,9 @@ window.__ModuleLoader__.load({
 .dam article{min-width:0;overflow-wrap:anywhere;position:relative;padding:16px;border-radius:13px;border:1px solid var(--edge);border-top:3px solid var(--accent);background:linear-gradient(165deg,var(--tint),var(--bg) 55%);animation:dam-in .42s ease backwards;transition:transform .22s,box-shadow .22s}
 .dam article:hover{transform:translateY(-2px);box-shadow:0 5px 16px #1d335116}
 .dam article>.line:first-child{min-height:44px}
-.dam article .name{min-width:0;text-wrap:balance}
+.dam article .name{min-width:0}
+.dam .one-line{display:block;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dam .model-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .dam .tag{font-size:12px;font-weight:650;border-radius:8px;padding:4px 8px;white-space:nowrap;color:var(--tone);background:var(--tint);flex:none;animation:dam-in .3s ease}
 .dam .bars{display:flex;align-items:center;height:14px;gap:2px}
 .dam .bars i{width:3px;background:var(--tone);height:11px;border-radius:3px;animation:dam-bars .95s ease-in-out infinite alternate}
@@ -206,8 +208,7 @@ window.__ModuleLoader__.load({
 .dam .node:hover{border-color:var(--wire);box-shadow:0 6px 17px var(--wash);background:var(--bg)}
 .dam .node .tag{padding:3px 6px;font-size:12px;gap:5px}
 .dam .node .line{flex-wrap:wrap;gap:6px}
-.dam .node .inline{min-width:0}
-.dam .node .inline b{min-width:0}
+.dam .node .inline{min-width:0;max-width:100%}
 .dam .node .model-name,.dam .node .muted{font-size:12px;overflow-wrap:anywhere}
 .dam .node .track{margin-top:6px}
 .dam .vacant{justify-content:center;align-items:center;gap:4px;color:var(--muted);border:1px dashed var(--line);box-shadow:none;background:color-mix(in srgb,var(--bg) 67%,transparent);text-align:center}
@@ -289,12 +290,13 @@ window.__ModuleLoader__.load({
     function agent(row, compact) {
       const { title, group, status, model, percent } = row;
       const name = h('div', { className: 'name' },
-        group && h('div', { className: 'inline branch' }, glyph('branch', 14), group), h('b', null, title));
-      const effort = model?.reasoningEffort;
-      const desc = h('div', { className: 'model' }, model?.model || '模型未知',
-        h('div', { className: 'muted' }, [model?.provider, effort && effort[0].toUpperCase() + effort.slice(1), !row.requested && model?.model && '配置值'].filter(Boolean).join(' · ')));
+        group && h('div', { className: 'inline branch' }, glyph('branch', 14), h('span', { className:'one-line', title:group }, group)), h('b', { className:'one-line', title }, title));
+      const desc = h('div', { className: 'model' },
+        h('div', { className:'model-name', title:model?.model }, model?.model || '模型未知'),
+        h('div', { className: 'muted' }, [model?.provider, effortName(model), !row.requested && model?.model && '配置值'].filter(Boolean).join(' · ')));
       const usage = percent == null ? '—' : percent + '%';
-      const path = h('div', { className: 'body path' }, h('small', null, '实际工作目录'), row.cwd || '目录未知');
+      const path = h('div', { className: 'body path' }, h('small', null, '会话名称'), title,
+        h('small', null, '模型'), model?.model || '模型未知', h('small', null, '实际工作目录'), row.cwd || '目录未知');
       if (compact) return h('details', { className: 'task', key: row.id },
         h('summary', { className: 'entry' }, name, desc, h('small', null, '上下文 ', usage), h('small', null, duration(row)),
           h('span', { className: 'inline more' }, '详情', arrow())), path);
@@ -329,7 +331,7 @@ window.__ModuleLoader__.load({
     const stateName = row => row.waiting === 'waiting_approval' ? '等待授权' : row.waiting === 'waiting_input' ? '等待输入' : labels[row.status];
     const pct = row => row.percent == null ? '—' : row.percent + '%';
     const shortModel = row => row.model?.model
-      ? [row.model.model.split('/').pop(), effortName(row.model), !row.requested && '配置值'].filter(Boolean).join(' · ')
+      ? row.model.model.split('/').pop()
       : row.status==='running' ? '正在获取模型' : '模型未知';
 
     function AgentInfo({ row, close }) {
@@ -398,9 +400,11 @@ window.__ModuleLoader__.load({
       const text = {start:'已派发',wake:'已唤醒',return:'回流中'}[phase] || stateName(row);
       return h('button',{className:'node',key:row.id,'data-state':phase==='return'?'completed':row.status,onClick:()=>inspect(row.id)},
         h('div',{className:'line'},
-          h('span',{className:'inline'},h('span',{className:'av'},glyph(row.parentId?'branch':'cube',20)),h('b',null,row.parentId?row.title:'DSH 主会话')),
+          h('span',{className:'inline'},h('span',{className:'av'},glyph(row.parentId?'branch':'cube',20)),h('b',{className:'one-line',title:row.title},row.parentId?row.title:'DSH 主会话')),
           h('span',{className:'inline tag'},row.status==='running'?h('span',{className:'bars'},h('i'),h('i'),h('i')):glyph(phase==='return'?'completed':row.status,14),text)),
-        h('span',{className:'model-name muted'},shortModel(row)),
+        h('div',{className:'muted'},
+          h('span',{className:'model-name',title:row.model?.model},shortModel(row)),
+          row.model?.model && h('div',null,[effortName(row.model), !row.requested && '配置值'].filter(Boolean).join(' · '))),
         h('div',null,h('div',{className:'line muted'},h('span',null,'上下文 ',pct(row)),active(row)?h(ProgressTime,{start:row.start}):duration(row)),
           h('div',{className:'track'},h('div',{style:{width:(row.percent||0)+'%',background:row.percent>=90?'#ed5264':row.percent>=75?'#ef9716':'var(--wire)'}}))));
     }
@@ -408,10 +412,11 @@ window.__ModuleLoader__.load({
       const events=[root,...agents].flatMap(r=>r.events || []).sort((a,b)=>b.at-a.at).slice(0,12);
       const latest=events[0];
       const count=latest && events.filter(e=>e.at===latest.at).length;
+      const status = latest ? latest.text+(count>1?' 等 '+count+' 项':'')
+        : live.length?'正在协作 · '+live.map(r=>r.title).join('、'):active(root)?'DSH 主会话 · '+stateName(root):'最近状态 · '+stateName(root);
       const message=h('div',{className:'inline route-log',key:latest?.at,role:'status'},glyph('running'),
         latest && h('time',null,new Date(latest.at).toLocaleTimeString('zh-CN')),
-        latest ? latest.text+(count>1?' 等 '+count+' 项':'')
-          : live.length?'正在协作 · '+live.map(r=>r.title).join('、'):active(root)?'DSH 主会话 · '+stateName(root):'最近状态 · '+stateName(root));
+        h('span',{className:'one-line',title:status},status));
       if (events.length<2) return message;
       return h('details',null,
         h('summary',{title:'展开最近的调度事件',style:{paddingRight:16}},message,arrow()),
@@ -433,7 +438,7 @@ window.__ModuleLoader__.load({
       const hubText=wake?'已唤醒 · '+wake.title:returning.length?'接收结果 · '+returning.length+' 个子代理':
         (live.length || active(root))?'正在协调任务':'暂无执行中的任务';
       return h('div',{className:'route'},
-        h('div',{className:'line route-head'},h('b',null,root.title),
+        h('div',{className:'line route-head'},h('b',{className:'one-line',title:root.title},root.title),
           h('div',{className:'capacity'},'执行位置',h('b',null,(live.length+Number(active(root)))+' / 4'),
             positions.map((r,i)=>h('i',{key:i,className:r?.status==='waiting'?'wait':r&&active(r)?'on':''})))),
         h('div',{className:'route-map'},
@@ -442,7 +447,7 @@ window.__ModuleLoader__.load({
           h('div',{className:'hub'},
             h('span',{className:'av'},glyph('terminal',22)),
             h('span',{style:{minWidth:0,overflowWrap:'anywhere',marginRight:'auto'}},
-              h('b',null,root.parentId?'上级代理':'Codex · 项目主代理'),h('small',null,hubText)),
+              h('b',null,root.parentId?'上级代理':'Codex · 项目主代理'),h('small',{className:'one-line',title:hubText},hubText)),
             (live.length>0 || active(root)) && h('span',{className:'bars'},h('i'),h('i'),h('i'))),
           h('div',{className:'route-slots'},positions.map((row,i)=>h('div',{className:'bay',key:i,'data-phase':phases[i]},
             h('span',{className:'port'}),routeCard(row,phases[i],inspect))))),
@@ -455,7 +460,7 @@ window.__ModuleLoader__.load({
               h('div',{className:'inline'},glyph(s),s==='sleep'?'休眠池':labels[s],badge(list.length)),
               s==='sleep' && h('small',null,'上下文用量 · 点击查看详情')),
             h('div',{className:'sleepers'},list.map(r=>h('button',{key:r.id,'data-state':r.status,onClick:()=>inspect(r.id)},
-              h('div',{className:'line'},glyph('branch',15),h('span',null,r.title),arrow()),
+              h('div',{className:'line'},glyph('branch',15),h('span',{className:'one-line',title:r.title},r.title),arrow()),
               s==='sleep' && r.status==='stopped' && h('span',{className:'inline tag'},glyph('stopped',14),labels.stopped),
               s==='sleep' && h('div',{className:'usage'},
                 h('div',{className:'track',title:'上下文用量 '+pct(r)},h('div',{style:{width:(r.percent??0)+'%',background:r.percent>=90?'#ed5264':r.percent>=75?'#ef9716':'var(--tone)'}})),
