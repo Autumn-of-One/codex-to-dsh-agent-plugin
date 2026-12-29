@@ -175,6 +175,7 @@ test('second create for the same cwd returns the verified Codex main session wit
   assert.equal(fixture.calls.prompt[0].sessionId, first.body.sessionId);
   assert.equal(fixture.calls.prompt[0].requestId, first.body.requestId);
   assert.equal(fixture.calls.prompt[0].mode, 'queue');
+  assert.match(fixture.calls.prompt[0].content[0].text, /禁止 DSH .*使用 PowerShell/);
   const sessionId = first.body.sessionId;
   const originalTitle = fixture.sessions[0].title;
   await settle(fixture, sessionId);

@@ -63,3 +63,24 @@ test('event wait defaults to twelve hours, caps longer waits and accepts shorter
     assert.equal(result.status, 'timeout');
   }
 });
+
+test('PowerShell is blocked for delegated work only', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-tools-'));
+  let execute;
+  const m = monitor({ on(name, fn) {
+    if (name === 'tools/execute') execute = fn;
+    return () => {};
+  } }, join(dir, 'events.json'), async () => []);
+  t.after(() => { m.close(); rmSync(dir, { recursive: true }); });
+  m.enableInteractions();
+  m.add({ sessionId: 'main', requestId: 'r', baselineSeq: 0 });
+  m.add({ sessionId: 'child', parentId: 'main', requestId: 's', baselineSeq: 0 });
+  const invoke = (id, name) => execute({ agent: { session: { id } }, name }, () => 'allowed');
+  for (const id of ['main', 'child']) {
+    for (const name of ['pwsh', 'PowerShell', 'powershell.exe', 'pwsh.exe']) {
+      assert.throws(() => invoke(id, name), /禁止使用 PowerShell/);
+    }
+    assert.equal(invoke(id, 'write'), 'allowed');
+  }
+  assert.equal(invoke('manual', 'pwsh'), 'allowed');
+});

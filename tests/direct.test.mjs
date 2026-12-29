@@ -80,6 +80,7 @@ test('background launch records the first receipt and releases it only after the
       capacityOf:()=>({running:2,limit:3}),resolveMaxDepth:()=>1,
       startActivation:async spec=>{
         assert.match(spec.prompt[0].text,/仅可修改/);
+        assert.match(spec.prompt[0].text,/禁止 DSH .*使用 PowerShell/);
         assert.deepEqual(pending.writeScope,['**']);
         assert.equal(spec.parent,parent);
         assert.equal(spec.delivery,'caller');

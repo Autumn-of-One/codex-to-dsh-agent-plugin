@@ -59,6 +59,7 @@ test('Codex initialize guidance says DSH-first, primary session, redaction and a
   const responses = runServer([initialize('init')]);
   const { instructions } = resultFor(responses, 'init');
   assert.equal(typeof instructions, 'string');
+  assert.match(instructions, /禁止 DSH .*使用 PowerShell/);
   assert.ok(instructions.trim().length > 0, 'initialize must provide instructions');
 
   assert.match(instructions, /(?:优先|首选)[^。；\n]{0,24}DSH|DSH[^。；\n]{0,24}(?:优先|首选)|(?:prefer|prioritize)[^.\n]{0,40}\bDSH\b|\bDSH\b[^.\n]{0,40}(?:preferred|first|priority)/i,

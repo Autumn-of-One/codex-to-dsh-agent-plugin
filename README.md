@@ -1,5 +1,7 @@
 # Codex to DSH Agent Plugin
 
+**禁止 DSH 使用 PowerShell。** Codex 不得向主会话或子 Agent 派发或批准 PowerShell 命令。DSH 应在授权范围内使用原生工具读写文件，无法完成时交回 Codex。插件会拦截派发任务直接调用的 `pwsh` 等工具。通过脚本或其他工具间接调用同样禁止，插件无法拦截所有间接调用。
+
 ![Windows](https://img.shields.io/badge/Windows-Desktop-0078D4) ![Node.js](https://img.shields.io/badge/Node.js-26%20tested-43853D) ![MCP](https://img.shields.io/badge/MCP-stdio-5442A9)
 
 **让 Codex 把 DeepSeek Harness（DSH）当作执行 Agent。** 你告诉 Codex 要达到什么目标，DSH 负责执行，Codex 负责回答中途提问、检查结果，必要时再让 DSH 修改。
