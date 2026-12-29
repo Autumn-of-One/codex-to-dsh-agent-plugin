@@ -1,4 +1,6 @@
-import { registerDashboard } from './lib/dashboard.js';
+import { instructions } from './lib/instructions.js';
+import { scope, brief, activity, sumUsage } from './lib/coordination.js';
+import { registerDashboard, summarize } from './lib/dashboard.js';
 import { sessionTitle } from './lib/session-title.js';
 import { waitSeconds } from './lib/timeout.js';
 import { monitor, outcomes } from './lib/monitor.js';
@@ -9,6 +11,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { removeDiscoveryIfOwned, writeDiscoveryAtomic } from './lib/discovery.js';
 
 export const name = '@local/dsh-agent-plugin';
@@ -36,6 +39,35 @@ function sendJson(response, status, value) {
     'cache-control': 'no-store',
   });
   response.end(JSON.stringify(value));
+}
+
+// Membership follows the same current-turn evidence as the route monitor, never a title.
+async function projectMain(ctx, watcher, { cwd, sessionId, collect }) {
+  const registry = getService(ctx, 'workspaceRegistry');
+  if (!Array.isArray(registry?.archivedSessionIds)) throw Error('无法核实项目主会话的归档状态');
+  const archived = new Set(registry.archivedSessionIds);
+  const { items } = await getService(ctx, 'sessionController').list({}, AbortSignal.timeout(5000));
+  for (const item of items) {
+    const id = item.sessionId || item.id;
+    if (!id || (sessionId && id !== sessionId) || archived.has(id) || item.archived || item.parentSessionId ||
+        item.origin === 'subagent' || item.origin === 'side' || item.mode === 'external') continue;
+    if (cwd && item.cwd) {
+      try { if (realpathSync.native(item.cwd) !== cwd) continue; }
+      catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+    }
+    const record = await getService(ctx, 'sessionQuery').observeSession(id, { projectionMode:'all', signal:AbortSignal.timeout(5000) });
+    try {
+      if (record.header?.parentSession || record.header?.origin === 'subagent') continue;
+      const info = summarize(record, false, watcher.directParent);
+      const pending = watcher.pending(id);
+      const queued = pending?.requestId.startsWith('dsh-agent-codex-') &&
+        (info.messageSeq == null || info.messageSeq <= pending.baselineSeq);
+      if ((info.delegated || queued) && (!cwd || project(info.cwd || item.cwd) === cwd)) {
+        if (!collect) return id;
+        collect.push(id);
+      }
+    } finally { record[Symbol.dispose]?.(); }
+  }
 }
 
 async function listSessions(ctx) {
@@ -106,7 +138,7 @@ function eventSequence(events) {
 
 export async function sendTask(ctx, { sessionId, task, timeoutSec, pollMs = 500, readOnlyRoot, ...options } = {}, watcher, signal) {
   const target = String(sessionId || '').trim();
-  const text = String(task || '').trim();
+  let text = String(task || '').trim();
   if (!target) return { ok: false, status: 400, error: 'sessionId is required' };
   if (!text) return { ok: false, status: 400, error: 'task is required' };
   const controller = getService(ctx, 'sessionController');
@@ -133,14 +165,20 @@ export async function sendTask(ctx, { sessionId, task, timeoutSec, pollMs = 500,
   const baselineSeq = eventSequence(before?.events);
   const requestId = `dsh-agent-${options.codexClient === true ? 'codex-' : ''}${randomUUID()}`;
   if (watcher?.busyScope(target, root)) return { ok: false, status: 409, error: 'Scoped task requires exclusive session' };
-  let expected;
+  let expected, reservation;
   try {
+    if (watcher) {
+      const cwd = root || (await controller.list({}, AbortSignal.timeout(5000))).items.find(s => (s.sessionId || s.id) === target)?.cwd;
+      reservation = scope(cwd, {...options,readOnlyRoot});
+      text = brief(reservation,text);
+    }
     const config = await validateChoice(getService(ctx, 'llm'), options);
     const agent = await sessionAgent(controller, target);
     if (watcher?.pendingTask(target)) throw Error('已有任务正在执行，请等待原请求完成');
+    if (reservation) watcher.check(reservation);
     expected = configure(agent, config);
   } catch (error) { return { ok: false, status: 400, error: error.message, sessionId: target }; }
-  const watch = { sessionId: target, requestId, baselineSeq, expected, ...(root && { readOnlyRoot: root }) };
+  const watch = { sessionId: target, requestId, baselineSeq, expected, ...reservation, ...(root && { readOnlyRoot: root }) };
   watcher?.add(watch);
   try {
     await controller.prompt({
@@ -238,6 +276,22 @@ export async function startAgentBridge(ctx, config = {}) {
   });
   watcher.enableInteractions();
   registerDashboard(ctx, watcher, discoveryFile + '.history.json');
+  // All stdio clients share this bridge. Reserve the canonical directory before the first await.
+  const creating = new Set();
+  async function createMain(body, signal) {
+    if (typeof body.task !== 'string' || !body.task.trim()) return { ok:false, status:400, error:'项目主会话需要首份任务' };
+    const cwd = project(body.cwd);
+    if (creating.has(cwd)) return { ok:false, status:'rejected', error:'项目主会话正在创建，请稍后核对 dsh_list_sessions，勿重复派发' };
+    creating.add(cwd);
+    try {
+      const sessionId = await projectMain(ctx, watcher, { cwd });
+      if (sessionId && body.newMainRequested !== true) return { ok:false, status:'rejected', sessionId,
+        error:'已有项目主会话，未派发。用 dsh_list_agents 核实后复用，忙时等待或使用空闲子代理' };
+      try { watcher.check(scope(cwd,body)); }
+      catch (error) { return {ok:false,status:'rejected',error:error.message}; }
+      return await createTestSessionAndRun(ctx, { ...body, cwd }, watcher, signal);
+    } finally { creating.delete(cwd); }
+  }
   const server = createServer(async (request, response) => {
     const client = new AbortController();
     response.once('close', () => client.abort());
@@ -251,7 +305,7 @@ export async function startAgentBridge(ctx, config = {}) {
       if (request.url.startsWith('/events/') || request.url.startsWith('/watches/')) {
         return sendJson(response, 200, await watcher.handle(request.url, body, client.signal));
       }
-      if (request.url === '/models/list') return sendJson(response, 200, await catalog(getService(ctx, 'llm')));
+      if (request.url === '/models/list') return sendJson(response, 200, {...await catalog(getService(ctx, 'llm')),instructions});
       if (request.url === '/sessions/config' || request.url === '/sessions/config/set') {
         const config = request.url.endsWith('/set') ? await validateChoice(getService(ctx, 'llm'), body) : null;
         const agent = await sessionAgent(getService(ctx, 'sessionController'), body.sessionId);
@@ -260,8 +314,43 @@ export async function startAgentBridge(ctx, config = {}) {
         return sendJson(response, 200, { ok: true, sessionId: agent.id, selected,
           lastRequest: actual(agent.session.requestHeader()?.config) });
       }
+      if (request.url === '/resume') {
+        const cwd = project(body.root), ids = [];
+        await projectMain(ctx,watcher,{cwd,collect:ids});
+        const agents = [], issues = [];
+        for (const id of ids) {
+          try { agents.push(...(await listAgents(ctx,watcher,id)).agents); }
+          catch (error) { issues.push({sessionId:id,error:error.message}); }
+        }
+        const members = new Set([...ids,...agents.map(a=>a.sessionId)]);
+        const belongs = item => item.projectRoot ? item.projectRoot === cwd : members.has(item.sessionId);
+        const pending = () => watcher.snapshot().watches.filter(w=>w.requestId && belongs(w));
+        await Promise.all(pending().map(w=>watcher.refresh(w.sessionId)));
+        const watches = pending();
+        const requests = new Set(watches.map(w=>w.requestId));
+        const snapshot = watcher.snapshot();
+        const events = snapshot.events.filter(e=>belongs(e) || e.requestIds?.some(r=>requests.has(r)))
+          .map(({sessionId,requestId,eventId,status,verified,requestIds,backupDir})=>({sessionId,requestId,eventId,status,verified,requestIds,backupDir}));
+        for (const w of watches) {
+          const error = snapshot.errors[w.sessionId];
+          if (error) issues.push({sessionId:w.sessionId,error});
+        }
+        return sendJson(response,200,{ok:true,instructions,root:cwd,partial:issues.length>0,issues,mainIds:ids,agents,
+          watches:watches.map(w=>activity(w,agents,events)),events,usage:sumUsage(agents.map(a=>a.usage))});
+      }
+      if (request.url === '/health') {
+        await Promise.all(Object.keys(watcher.snapshot().errors).map(id=>watcher.refresh(id)));
+        const {watches,events,errors} = watcher.snapshot();
+        const checks = {bridge:true,monitor:!Object.keys(errors).length,scopedReads:watcher.canScope};
+        try { checks.sessions = Array.isArray((await getService(ctx,'sessionController').list({},AbortSignal.timeout(5000))).items); } catch { checks.sessions=false; }
+        try { checks.models = (await catalog(getService(ctx,'llm'))).models.length>0; } catch { checks.models=false; }
+        return sendJson(response,200,{ok:Object.values(checks).every(Boolean),checks,version:'0.2.0',
+          pending:watches.filter(w=>w.requestId).length,waiting:events.filter(e=>e.status.startsWith('waiting_')).length,
+          unacknowledged:events.filter(e=>e.lastSeq!=null).length,readErrors:Object.keys(errors).length});
+      }
       if (request.url === '/sessions/list') {
         const result = await listSessions(ctx);
+        result.instructions = instructions;
         return sendJson(response, result.status || 200, result);
       }
       if (request.url === '/sessions/read') {
@@ -286,11 +375,14 @@ export async function startAgentBridge(ctx, config = {}) {
         } catch (e) { return sendJson(response,200,{ok:false,status:'rejected',error:e.message}); }
       }
       if (request.url === '/tasks/send') {
+        if (body.codexClient && (!body.sessionId || !await projectMain(ctx, watcher, { sessionId:body.sessionId }))) {
+          return sendJson(response, 200, { ok:false, status:'rejected', error:'只能复用未归档、未被手动接管的 Codex 项目主会话。子代理请提供 parentId' });
+        }
         const result = await sendTask(ctx, body, watcher, client.signal);
         return sendJson(response, result.status === 400 || result.status === 404 ? result.status : 200, result);
       }
       if (request.url === '/sessions/create-test') {
-        const result = await createTestSessionAndRun(ctx, body, watcher, client.signal);
+        const result = body.codexClient ? await createMain(body, client.signal) : await createTestSessionAndRun(ctx, body, watcher, client.signal);
         return sendJson(response, result.status === 400 ? 400 : 200, result);
       }
       return sendJson(response, 404, { ok: false, error: 'not found' });
@@ -326,7 +418,7 @@ export async function startAgentBridge(ctx, config = {}) {
     },
   };
   writeDiscoveryAtomic(services.discoveryFile, { version: 2, capabilities: {
-    scopedReads: watcher.canScope, titles: true, historyCursor: true, modelSelection: true, directAgents:true,
+    scopedReads: watcher.canScope, titles: true, historyCursor: true, modelSelection: true, directAgents:true, projectMain:true, coordination:true,
   }, host, port, token, pid: process.pid, startedAt: new Date().toISOString() });
   return services;
 }

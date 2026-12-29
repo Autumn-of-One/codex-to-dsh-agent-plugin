@@ -139,6 +139,7 @@ test('stdio MCP and HTTP bridge carry scope, title and cursor to an isolated hos
   let execute;
   const ctx = {
     llm,
+    workspaceRegistry: { archivedSessionIds: [] },
     on(name, fn) { if (name === 'tools/execute') execute = fn; return () => {}; },
     sessionQuery: { readSession: () => ({ events }), observeSession: () => ({ events }) },
     sessionController: {

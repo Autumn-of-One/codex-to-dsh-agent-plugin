@@ -1,3 +1,4 @@
+import { instructions } from './lib/instructions.js';
 import { sessionTitle } from './lib/session-title.js';
 import { request } from 'node:http';
 import { maxWaitSec, waitSeconds } from './lib/timeout.js';
@@ -26,6 +27,7 @@ const modelFields = {
 const modelKeys = Object.keys(modelFields);
 function tool(name, path, description, properties, required = []) {
   routes.set(name, path);
+  if (['/tasks/send','/agents/create','/sessions/create-test'].includes(path)) description = '先 dsh_resume 读规则，核对模型、写入范围与备份，完成后独立验收。'+description;
   return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } };
 }
 const timeoutSec = { type: 'number', minimum: 1, maximum: maxWaitSec, default: maxWaitSec };
@@ -39,14 +41,20 @@ const trialJob = { type:'object',additionalProperties:false,required:['topic','t
   independent:{type:'boolean',description:'Opt into parallel dispatch only for fully independent work.'},
   files:{type:'array',items:string,description:'Exact relative paths. Required for parallel execution.'},
 } };
+const coordination = {
+  writeScope:{type:'array',items:string,description:'声明写入范围，[] 只读，文件名或目录/**，省略默认 ** 独占。只读工具限制另传 readOnlyRoot。'},
+  backupDir:{...string,description:'同一任务各路共用的工作区 .backup/YYYYMMDD-HHmmss 绝对路径，首次备份不得覆盖。'},
+};
 const tools = [
-  tool('dsh_list_models','/models/list','List available model IDs and reasoning levels. Ask the user to select the model before first delegation. Codex assigns effort.',{}),
+  tool('dsh_resume','/resume','DSH Agent 协作第一步。Codex 必读返回的 instructions。按项目查询原任务、占用、等待授权、未确认回执、上下文和用量，不派发、不确认。',{root:projectPath},['root']),
+  tool('dsh_health','/health','Check bridge, session list, providers and monitor counts without starting tasks.',{}),
+  tool('dsh_list_models','/models/list','先 dsh_resume 读取协作规则。List available model IDs and reasoning levels. Required before the first delegation in a new conversation; if the user has not specified a model, you must ask the user to select one. Codex assigns effort.',{}),
   tool('dsh_get_session_config','/sessions/config','Read the current session selection and last actual request.',{sessionId:string},['sessionId']),
   tool('dsh_set_session_config','/sessions/config/set','Set the user-selected model and Codex-assigned effort for one idle session only.',{sessionId:string,...modelFields},['sessionId',...modelKeys]),
-  tool('dsh_topics','trial/topics','List persistent topic responsibilities for a project. Check before routing and reuse existing owners.',{root:projectPath},['root']),
-  tool('dsh_delegate','trial/delegate','Dispatch to persistent DSH topic agents with the user-selected magpie model. Assign effort per batch. Use a fresh requestId and check status before retrying.',{...modelFields,root:projectPath,edit:{type:'boolean',description:'Enable edits if the user authorized file changes.'},requestId:string,jobs:{type:'array',items:trialJob,minItems:1,maxItems:30}},['root','requestId','jobs',...modelKeys]),
-  tool('dsh_trial_status','trial/status','Inspect request state, file writes, backups and actual file contents before resuming.',{root:projectPath,requestId:string},['root','requestId']),
-  tool('dsh_trial_review','trial/review','After checking interrupted work and current files, unblock a reviewed request. Never replays work.',{root:projectPath,requestId:string,reviewed:{type:'boolean',const:true}},['root','requestId','reviewed']),
+  tool('dsh_topics','trial/topics','Legacy compatibility for existing topic work only. Lists persistent topic responsibilities for a project and existing owners; not used to route new Codex tasks.',{root:projectPath},['root']),
+  tool('dsh_delegate','trial/delegate','Legacy compatibility for existing topic work only; Codex must not use it to dispatch new tasks. Dispatches to persistent DSH topic agents with the user-selected magpie model. Assign effort per batch. Use a fresh requestId and check status before retrying.',{...modelFields,root:projectPath,edit:{type:'boolean',description:'Enable edits if the user authorized file changes.'},requestId:string,jobs:{type:'array',items:trialJob,minItems:1,maxItems:30}},['root','requestId','jobs',...modelKeys]),
+  tool('dsh_trial_status','trial/status','Legacy topic compatibility: inspect request state, file writes, backups and actual file contents before resuming.',{root:projectPath,requestId:string},['root','requestId']),
+  tool('dsh_trial_review','trial/review','Legacy topic compatibility: after checking interrupted work and current files, unblock a reviewed request. Never replays work.',{root:projectPath,requestId:string,reviewed:{type:'boolean',const:true}},['root','requestId','reviewed']),
   tool('dsh_respond', '/events/respond', 'Resolve waiting_input with answers for every question id (selected labels or custom text), or waiting_approval with allowed-once or rejected. Decide routine questions within user scope. Never expand permissions. Use desktop to defer. Continue dsh_wait_event with original requestId.', {
     sessionId: string, eventId: string,
     decision: { type: 'string', enum: ['allowed-once', 'rejected', 'desktop'] },
@@ -57,15 +65,18 @@ const tools = [
   tool('dsh_wait_event', '/events/wait', 'Wait for a persistent DSH result. Repeat on timeout without resending. For waiting_input or waiting_approval use dsh_respond, then resume waiting. Only acknowledge final results.', { ...filter, timeoutSec }),
   tool('dsh_get_events', '/events/get', 'Read unacknowledged DSH results after reconnect.', filter),
   tool('dsh_ack_event', '/events/ack', 'Acknowledge a reviewed DSH result.', { eventId: string }, ['eventId']),
-  tool('dsh_unwatch_session', '/watches/remove', 'Stop continuous watch or specify requestId to stop one pending task.', filter, ['sessionId']),
+  tool('dsh_unwatch_session', '/watches/remove', 'Remove a continuous watch only. Use dsh_stop_agent for a live task and wait for terminal status.', filter, ['sessionId']),
   tool('dsh_list_watches', '/watches/list', 'List pending DSH watches and read errors.', {}),
-  { name: 'dsh_list_sessions', description: 'List DSH sessions and their current running state.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'dsh_list_sessions', description: 'Required project routing check, with dsh_list_agents: list DSH sessions and their current running state. Reuse the project main session across conversations; create one only when missing.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'dsh_read_session', description: 'Read history newest page first. Pass nextBeforeSeq as beforeSeq to get older events.', inputSchema: { type: 'object', properties: { sessionId: { type: 'string' }, beforeSeq: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, required: ['sessionId'], additionalProperties: false } },
-  tool('dsh_list_agents','/agents/list','List the Codex root and its reusable direct children, with available concurrency.',{parentId:string},['parentId']),
-  tool('dsh_create_agent','/agents/create','Codex assigns a task directly to a new continuable child of parentId. Use a unique ASCII name and optional display title. Reuse existing agents via dsh_send_task.',{...modelFields,parentId:string,name:string,title:string,task:string,readOnlyRoot,timeoutSec,background},['parentId','name','task',...modelKeys]),
+  tool('dsh_list_agents','/agents/list','Required project routing check, with dsh_list_sessions: list the Codex root and its reusable direct children, with available concurrency. Reuse child agents of the project main session; Codex schedules them independently.',{parentId:string},['parentId']),
+  tool('dsh_create_agent','/agents/create','Only when no suitable reusable child exists: Codex independently schedules a new continuable child of parentId by assigning its task directly. Use a unique 1-32 character lowercase name starting with a letter, then letters, digits or hyphens. Avoid lead. Reuse existing agents via dsh_send_task.',{...modelFields,parentId:string,name:string,title:string,task:string,...coordination,readOnlyRoot,timeoutSec,background},['parentId','name','task',...modelKeys]),
   tool('dsh_stop_agent','/agents/stop','Interrupt only a matching live Codex request. Keep waiting for final status.',filter,['sessionId','requestId']),
-  tool('dsh_send_task','/tasks/send','Send to an idle main session or wake a sleeping agent by sessionId and parentId. Ask for model if unspecified. Wait by requestId on timeout. Acknowledge reviewed final events.',{...modelFields,sessionId:string,parentId:string,task:string,readOnlyRoot,timeoutSec,background},['sessionId','task',...modelKeys]),
-  tool('dsh_create_test_session','/sessions/create-test','Create and dispatch with the user-selected model and Codex-assigned effort. Ask user for the model if unspecified.',{...modelFields,title:string,cwd:string,task:string,readOnlyRoot,timeoutSec,background},['cwd','task',...modelKeys]),
+  tool('dsh_send_task','/tasks/send','Default route for authorized project work: send to the verified project main session, keeping small tasks there; reuse a child by sessionId and parentId. Ask for model if unspecified. Wait by requestId on timeout. Acknowledge reviewed final events.',{...modelFields,sessionId:string,parentId:string,task:string,...coordination,readOnlyRoot,timeoutSec,background},['sessionId','task',...modelKeys]),
+  tool('dsh_create_test_session','/sessions/create-test','Create a missing project main session and dispatch its first task once. If rejected with sessionId, verify and reuse that main session.',{
+    ...modelFields,title:string,cwd:string,task:string,...coordination,readOnlyRoot,timeoutSec,background,
+    newMainRequested:{type:'boolean',description:'Only when the user explicitly requests a separate main session in this directory. Never use for busy sessions or retries.'},
+  },['cwd','task',...modelKeys]),
 ];
 
 function readDiscovery() {
@@ -87,6 +98,8 @@ function readDiscoveryOptional() {
 async function call(path, body = {}) {
   if (path === '/sessions/create-test') body = { ...body, title: sessionTitle(body.title, body.cwd) };
   const target = readDiscovery();
+  if (!target.capabilities?.coordination && (['/resume','/health'].includes(path) || body.writeScope !== undefined || body.backupDir !== undefined || (body.codexClient && ['/tasks/send','/agents/create','/sessions/create-test'].includes(path)))) throw Error('请先热加载支持接管及文件占用的 DSH 插件，未派发');
+  if (body.codexClient && !target.capabilities?.projectMain) throw Error('请热加载支持项目主会话校验的 DSH Agent 插件后再委派');
   if ((path.startsWith('/agents/') || body.parentId || body.background) && !target.capabilities?.directAgents) throw Error('请热加载支持独立调度的 DSH 插件');
   if ((body.title !== undefined && !target.capabilities?.titles) || (body.beforeSeq !== undefined && !target.capabilities?.historyCursor)) {
     throw new Error('Reload the updated DSH plugin for titles and history pagination');
@@ -128,7 +141,7 @@ input.on('line', async (line) => {
       case 'initialize':
         codexClient = message.params?.clientInfo?.name === 'codex-mcp-client';
         return ok(id, { protocolVersion: message.params?.protocolVersion || '2025-03-26', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'dsh-agent-plugin', version: '0.2.0' },
-          instructions: '每个新对话首次委派 DSH 前先列出可用模型，若用户未指定模型，必须询问用户。不得继承默认模型或自行替换。同一对话沿用用户选择。Codex 根据每次任务的复杂度自行分配支持的思考等级，并检查实际执行参数。' });
+          instructions });
       case 'notifications/initialized':
       case 'initialized':
         return;
@@ -150,18 +163,21 @@ input.on('line', async (line) => {
         if (['/tasks/send','/sessions/create-test','/agents/create'].includes(path)) args.codexClient = codexClient;
         if (['/tasks/send', '/sessions/create-test', '/agents/create','/events/wait'].includes(path)) args.timeoutSec = waitSeconds(args.timeoutSec);
         if (path === 'trial/delegate') {
+          if (codexClient) throw Error('Codex 新任务必须使用项目主会话。先用 dsh_list_sessions、dsh_list_agents 核实并复用，仅在缺失时用 dsh_create_test_session 携首任务创建。');
           const { models } = await call('/models/list');
           if (!models.some(m => m.provider === args.provider && m.model === args.model && m.reasoningEfforts.includes(args.reasoningEffort))) throw Error('请先由用户选择可用模型，Codex 分配支持的思考等级。');
         }
         const result = path.startsWith('trial/')
           ? await trial(message.params.name,args,{root:args.root,edit:args.edit===true,codexClient})
           : await call(path, args);
+        if (['/resume','/models/list','/sessions/list'].includes(path)) result.instructions = instructions;
         return ok(id, { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: result.ok === false });
       }
       default:
         return fail(id, -32601, `Method not found: ${message.method}`);
     }
   } catch (error) {
-    return ok(id, { content: [{ type: 'text', text: error?.message || String(error) }], isError: true });
+    const guidance = message.params?.name === 'dsh_resume' ? '\n'+instructions : '';
+    return ok(id, { content: [{ type: 'text', text: (error?.message || String(error))+guidance }], isError: true });
   }
 });

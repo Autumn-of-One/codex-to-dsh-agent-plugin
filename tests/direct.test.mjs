@@ -68,7 +68,7 @@ test('stop refuses stale or different requests',async()=>{
 test('background launch records the first receipt and releases it only after the child ends',async()=>{
   const events=new Map();
   const parent={id:'main',status:'running'};
-  const root={header:{id:'main'},events:[{type:'user/message',seq:1,time:1,data:{source:{kind:'user',rpcId:requestId}}}]};
+  const root={header:{id:'main',cwd:process.cwd()},events:[{type:'user/message',seq:1,time:1,data:{source:{kind:'user',rpcId:requestId}}}]};
   let pending,accepted,settled;
   const watcher={
     pending:()=>null,beginChild:w=>{pending=w},acceptedChild:w=>{accepted=w},settledChild:w=>{settled=w},
@@ -79,6 +79,8 @@ test('background launch records the first receipt and releases it only after the
       prompt(){throw Error('unexpected continuation')},
       capacityOf:()=>({running:2,limit:3}),resolveMaxDepth:()=>1,
       startActivation:async spec=>{
+        assert.match(spec.prompt[0].text,/仅可修改/);
+        assert.deepEqual(pending.writeScope,['**']);
         assert.equal(spec.parent,parent);
         assert.equal(spec.delivery,'caller');
         assert.equal(spec.childId,pending.sessionId);

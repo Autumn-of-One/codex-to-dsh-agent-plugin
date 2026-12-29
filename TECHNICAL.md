@@ -4,7 +4,7 @@
 
 ## 工具参考
 
-事项 Agent 工具按项目绝对路径保存独立的长期 DSH 父子会话，详见 [事项 Agent 使用说明](./TOPIC-AGENTS.md)。
+当前 MCP 服务的 `tools/list` 返回 23 个工具。Codex 的现行委派规则见[默认委派与旧事项兼容](#默认委派与旧事项兼容)；`dsh_delegate` 及相关事项工具只保留旧事项兼容，历史账本说明见 [事项 Agent 兼容说明](./TOPIC-AGENTS.md)。
 
 三个名称各有用途。克隆仓库时使用 `codex-to-dsh-agent-plugin`，DSH 通过 `@local/dsh-agent-plugin` 加载插件，Codex 通过 `dsh_agent` 调用 MCP 服务。升级时保留后两个标识即可。
 
@@ -12,20 +12,36 @@
 
 | MCP 工具 | 参数 | 用途 |
 | --- | --- | --- |
-| `dsh_list_sessions` | 无 | 返回会话列表，`running` 表示是否正在运行 |
+| `dsh_list_sessions` | 无 | 返回会话列表与 `running` 状态；按实际绝对 `cwd` 核对项目，先找主会话 |
 | `dsh_read_session` | `sessionId`, `limit?`, `beforeSeq?` | 每页 1～100 条事件，默认 20 条，按序号向前翻页 |
-| `dsh_list_models` | 无 | 列出模型及可用思考等级，查询失败的条目见 unavailable |
-| `dsh_get_session_config` | `sessionId` | 查看 selected 当前选择及 lastRequest 最近实际请求 |
+| `dsh_list_models` | 无 | 列出模型及可用思考等级，查询失败的条目见 `unavailable` |
+| `dsh_get_session_config` | `sessionId` | 查看 `selected` 当前选择及 `lastRequest` 最近实际请求 |
 | `dsh_set_session_config` | `sessionId`, `provider`, `model`, `reasoningEffort` | 只设置指定空闲会话 |
-| `dsh_send_task` | `sessionId`, `task`, `provider`, `model`, `reasoningEffort`, `timeoutSec?`, `readOnlyRoot?` | 向空闲会话派发，等待中途请求或回合结束 |
+| `dsh_topics` | `root` | 旧事项兼容：查看项目历史责任、已有归属及待处理请求；不用于 Codex 新任务路由 |
+| `dsh_delegate` | `provider`, `model`, `reasoningEffort`, `root`, `requestId`, `jobs`, `edit?` | 旧事项兼容：Codex 新派发被拒绝；其他客户端可继续旧流程 |
+| `dsh_trial_status` | `root`, `requestId` | 旧事项兼容：查询历史请求状态、写入、备份和当前文件，供核对及中断恢复 |
+| `dsh_trial_review` | `root`, `requestId`, `reviewed` | 旧事项兼容：核对后用 `reviewed: true` 标记审阅，不重放任务 |
+| `dsh_send_task` | `provider`, `model`, `reasoningEffort`, `sessionId`, `task`, `parentId?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 默认派发入口：向核实过的项目主会话交小任务，或唤醒复用休眠子代理；等待中途请求或回合结束 |
 | `dsh_respond` | `sessionId`, `eventId`, `answers?`, `decision?` | 回答原生提问、处理单次授权或交回桌面 |
-| `dsh_create_test_session` | `cwd`, `task`, `provider`, `model`, `reasoningEffort`, `timeoutSec?`, `title?`, `readOnlyRoot?` | 模型校验通过后创建并派发 |
+| `dsh_create_test_session` | `provider`, `model`, `reasoningEffort`, `cwd`, `task`, `newMainRequested?`, `title?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 默认仅项目主会话缺失、已归档或已被手动接管时创建并携首份任务；不得另发一次 |
 | `dsh_watch_session` | `sessionId` | 持续监听当前未完成回合和后续回合 |
 | `dsh_wait_event` | `sessionId?`, `requestId?`, `timeoutSec?` | 等待匹配的未确认结果，建议指定请求或会话 |
 | `dsh_get_events` | `sessionId?`, `requestId?` | 列出当前待答请求和未确认的最终结果 |
 | `dsh_ack_event` | `eventId` | 确认已审阅的结果，从待确认列表移除 |
 | `dsh_list_watches` | 无 | 查看仍在监听的任务、持续监听和读取错误 |
 | `dsh_unwatch_session` | `sessionId`, `requestId?` | 省略请求 ID 时停止该会话的持续监听，指定时移除对应任务监听 |
+| `dsh_list_agents` | `parentId` | 以候选主会话 ID 核实归属、可复用直接子代理及并发余量 |
+| `dsh_create_agent` | `provider`, `model`, `reasoningEffort`, `parentId`, `name`, `task`, `title?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 缺少合适可复用子代理时，由 Codex 直接新建可续接子代理并派任务 |
+| `dsh_stop_agent` | `sessionId`, `requestId` | 仅停止匹配的 Codex 在途请求；之后仍需等待最终回执 |
+
+### 默认委派与旧事项兼容
+
+- **分工与边界。** 获用户授权后，DSH 优先承担具体的实现、修复、测试、文档和独立审查，后续工作同样；Codex 负责规划、分派、控制范围、集成、复核和验收。派发须附简洁任务简报、文件边界和验收标准，避免重复；互不依赖、无文件冲突的任务可并行，有依赖或共享文件的任务串行。数据在本地处理并脱敏，只提供最小必要样例，不粘贴凭据或无关私有数据。
+- **项目路由。** 每个项目按实际绝对工作目录核实：先调用 `dsh_list_sessions`，再把候选主会话 ID 作为 `parentId` 调用 `dsh_list_agents`，核对归属、子代理和并发余量。跨 Codex 对话复用同一主会话；小任务直接调用 `dsh_send_task` 交给主会话。主会话忙时等待原请求，不得重复新建；只有主会话缺失、已归档或已被手动接管，才调用 `dsh_create_test_session` 新建并在本次调用携带首份任务。子代理由 Codex 用 `dsh_list_agents`、`dsh_create_agent`、`dsh_send_task` 独立调度和复用。
+- **服务端校验。** 新版 MCP 服务要求 DSH 插件报告 `projectMain` 能力。创建时按实际目录核对已有项目主会话；复用和创建均根据当前回合归属证据、归档及手动接管状态判定，不依据标题。`dsh_send_task` 复用非项目主会话、已归档或已被手动接管的会话会返回 `rejected`；`dsh_create_test_session` 发现已有可核实的项目主会话时返回 `rejected` 和现有 `sessionId`，不再创建或派发；同目录并发创建也会被拒绝。仅当用户明确要求在同一目录另开主会话时，才可传 `newMainRequested: true`。忙碌、超时或重试均不适用。
+- **模型规则不变。** 每个新对话首次派发前先调用 `dsh_list_models`；用户未指定模型时先询问，同一对话沿用其选择，不得用默认值自行替代。Codex 按任务复杂度选择模型支持的 `reasoningEffort`。每次派发（含主会话、子代理和新建会话）都显式传入 `provider`、`model`、`reasoningEffort`，再核对回执的 `expected`、`actual`、`verified`。
+- **旧事项只做兼容。** Codex 调用 `dsh_delegate` 派发新任务会被拒绝；Codex 仍可用 `dsh_topics`、`dsh_trial_status`、`dsh_trial_review` 查询、核对和审阅历史，其他客户端可继续旧流程。旧事项使用独立的 headless profile 与账本，不会自动挂接新的主会话、子代理或调度记录，也不自动迁移，历史记录保留。
+- **新连接生效。** 工具清单、工具说明及初始化规则随新的 stdio 连接生效。保存配置或热加载 DSH 插件不会刷新旧 MCP 连接；Codex 需重启或重新连接 `dsh_agent` MCP 服务，重新完成 `initialize` 并读取 `tools/list`（当前为 23 个工具）。
 
 ### 普通会话的只读调研、命名和历史
 
@@ -56,7 +72,7 @@
 2. 收到 `waiting_approval` 时，核对工具、原因和用户已授权的范围。用相同的两个 ID 和 `decision` 字段提交 `allowed-once` 或 `rejected`。信息不足或涉及新增授权时，用 `desktop` 交回 DSH 桌面。提问也可交回桌面。
 3. 回复后用原 `requestId` 调用 `dsh_wait_event`，持续监听可用 `sessionId`。不要重发任务。只对最终结果调用 `dsh_ack_event`。
 
-交互请求仅在当前 DSH 进程中有效。两分钟内无人回答、停止相关监听或插件正常关闭时，插件将请求交给后续处理器。DSH 自身可能提前取消或超时。升级后请重新加载 Codex 的 MCP 服务，让新工具可用。
+交互请求仅在当前 DSH 进程中有效。两分钟内无人回答、停止相关监听或插件正常关闭时，插件将请求交给后续处理器。DSH 自身可能提前取消或超时。升级后请退出并重启 Codex，或重新连接 `dsh_agent` MCP 服务以新建 stdio 连接，重新初始化后新工具、工具说明和委派规则才可用。
 
 ### 超时后如何继续
 
@@ -140,12 +156,14 @@ Codex ── MCP 标准输入输出 ── mcp-server.mjs
 
 | 现象 | 检查方法 |
 | --- | --- |
-| Codex 找不到工具 | 检查 Node.js 和 `mcp-server.mjs` 的绝对路径，运行[安装指南](./INSTALL.md)中的 `tools/list` 示例，重新加载 Codex |
+| Codex 找不到工具，或工具说明、委派规则仍是旧版 | 检查 Node.js 和 `mcp-server.mjs` 的绝对路径，运行[安装指南](./INSTALL.md)中的 `tools/list` 示例，当前应为 23 个工具；重启 Codex 或重新连接 `dsh_agent` MCP 服务，以新 stdio 连接重新初始化。保存配置或热加载 DSH 插件不会刷新旧连接 |
 | 工具存在但连接失败 | 检查 DSH 是否已启动，目录联接是否指向仓库根目录，桌面配置是否启用插件，两端是否读取同一连接文件 |
 | 会话列表与侧栏不同 | 检查是否已归档、是否为子会话。未分组且无法读取来源的会话可能被过滤 |
 | DSH 已结束但没收到结果 | 先查未确认事件，再查监听错误和会话历史。若出现 `readSession` 未就绪错误，等 DSH 启动完成后核对历史，再为后续回合建立监听 |
 | 同一结果反复出现 | 按 `eventId` 确认已处理事件。仅停止监听不会清除历史结果 |
 | 任务提前超时 | 检查本次 `timeoutSec`、Codex 的 `tool_timeout_sec` 和当前加载的服务版本。先确认原任务状态再决定是否重试 |
+| Codex 调用 `dsh_delegate` 被拒绝 | 这是旧事项兼容边界。新任务改用 `dsh_send_task` 交项目主会话，或由 Codex 独立调度子代理；`dsh_topics`、`dsh_trial_status`、`dsh_trial_review` 仍可查询和审阅历史，其他客户端可继续旧流程 |
+| 主会话正在运行，是否新建 | 不新建。按实际绝对 `cwd` 核实归属后等待原请求；只有主会话缺失、已归档或已被手动接管，才用 `dsh_create_test_session` 携首任务创建 |
 | 移动目录后失效 | 同时检查 DSH 的目录联接和 Codex 的 `args`，两者都需要指向新位置 |
 
 ## 更新与测试
@@ -158,7 +176,7 @@ git pull --ff-only
 node --test
 ```
 
-测试通过后重启 DSH，重新加载 Codex 的 MCP 服务，按[安装指南](./INSTALL.md)验证连接。停用时可移除自己添加的 DSH 插件条目和 Codex 服务条目，再重启两端。保留源码和未处理的事件，直到确认不再需要。
+测试通过后重启 DSH，退出并重启 Codex 或重新连接 `dsh_agent` MCP 服务，让新 stdio 连接重新初始化并核对 23 个工具，再按[安装指南](./INSTALL.md)验证连接。停用时可移除自己添加的 DSH 插件条目和 Codex 服务条目，再重启两端。保留源码和未处理的事件，直到确认不再需要。
 
 ## 源码导航
 

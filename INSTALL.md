@@ -83,12 +83,14 @@ args = ['C:\Projects\codex-to-dsh-agent-plugin\mcp-server.mjs']
 tool_timeout_sec = 43800
 ```
 
-保存后重新启动 Codex 或重新加载 MCP 服务。DSH 应保持运行。可先在项目目录手动检查工具清单。
+保存后必须让 Codex 新建到本项目的 stdio 连接：退出并重启 Codex，或重新连接/重载该 MCP 服务。只有新的 stdio 连接会在 `initialize` 时读取当前工具说明和委派规则；仅保存配置或热加载 DSH 插件不会刷新旧连接的 MCP 工具清单和初始化规则。DSH 应保持运行。可先在项目目录手动检查工具清单，这会启动一个独立的新 stdio 进程。
 
 ```powershell
 '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & $node $server
 ```
 
-当前版本应返回 15 个工具，包括 `dsh_topics` 和 `dsh_delegate`。接着调用 `dsh_list_sessions` 列出未归档会话，确认 DSH 连接正常。事项 Agent 的使用方式见 [事项 Agent 使用说明](./TOPIC-AGENTS.md)。
+当前版本应返回 23 个工具，包括 `dsh_resume`、`dsh_health`、 `dsh_list_models`、`dsh_list_agents`、`dsh_create_agent`、`dsh_send_task`、`dsh_create_test_session` 及旧事项兼容工具 `dsh_delegate`。上面的一次性检查不会刷新 Codex 已打开的连接。接着在 Codex 的新连接中调用 `dsh_list_sessions` 列出未归档会话，确认 DSH 连接正常。
 
-事项 Agent 使用独立 DSH headless profile，不改变桌面插件配置。默认事项数据库位于用户目录 `.dsh/dsh-agent-trial`，保留该目录可复用事项和子会话。
+获授权项目默认优先由 DSH 执行具体实现、修复、测试、文档和独立审查，Codex 控制范围、集成、复核和验收；路由、简报和并行规则见 [README 的桌面独立调度流程](./README.md#桌面独立调度流程)。Codex 的新派发使用项目主会话，或使用由 Codex 独立调度的子代理；调用 `dsh_delegate` 派发新任务会被拒绝，旧事项不会自动挂接到新主会话或子代理。
+
+`dsh_topics`、`dsh_delegate`、`dsh_trial_status`、`dsh_trial_review` 仅保留旧事项兼容，使用独立 DSH headless profile，不改变桌面插件配置。默认事项数据库位于用户目录 `.dsh/dsh-agent-trial`，保留该目录可查询、审阅原事项和子会话；其他客户端可继续旧流程，升级不要删除。详见 [事项 Agent 兼容说明](./TOPIC-AGENTS.md)。
