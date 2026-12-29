@@ -1,5 +1,10 @@
+import { registerDashboard } from './lib/dashboard.js';
+import { sessionTitle } from './lib/session-title.js';
 import { waitSeconds } from './lib/timeout.js';
 import { monitor, outcomes } from './lib/monitor.js';
+import { project } from './lib/trial/state.mjs';
+import { dispatchChild, listAgents, stopAgent } from './lib/direct.js';
+import { actual, catalog, configure, sessionAgent, validateChoice } from './lib/models.js';
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -76,14 +81,20 @@ async function listSessions(ctx) {
   };
 }
 
-export async function readSession(ctx, sessionId, limit = 20) {
+export async function readSession(ctx, sessionId, limit = 20, beforeSeq) {
+  if (beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq < 0)) {
+    return { ok: false, status: 400, error: 'Invalid beforeSeq' };
+  }
   const query = getService(ctx, 'sessionQuery');
   if (typeof query?.readSession !== 'function') {
     return { ok: false, status: 503, error: 'sessionQuery.readSession is unavailable' };
   }
   const data = await query.readSession(sessionId, AbortSignal.timeout(5000));
-  const events = Array.isArray(data?.events) ? data.events.slice(-limit) : [];
-  return { ok: true, sessionId, events };
+  const all = Array.isArray(data?.events) ? data.events : [];
+  const end = beforeSeq === undefined ? all.length : all.findLastIndex(e => e.seq < beforeSeq) + 1;
+  const start = Math.max(0, end - Math.max(1, Math.min(100, Math.trunc(limit) || 20)));
+  const events = all.slice(start, end);
+  return { ok: true, sessionId, events, hasMore: start > 0, nextBeforeSeq: start ? events[0].seq : null };
 }
 
 function eventSequence(events) {
@@ -93,7 +104,7 @@ function eventSequence(events) {
   }, 0);
 }
 
-export async function sendTask(ctx, { sessionId, task, timeoutSec, pollMs = 500 } = {}, watcher, signal) {
+export async function sendTask(ctx, { sessionId, task, timeoutSec, pollMs = 500, readOnlyRoot, ...options } = {}, watcher, signal) {
   const target = String(sessionId || '').trim();
   const text = String(task || '').trim();
   if (!target) return { ok: false, status: 400, error: 'sessionId is required' };
@@ -107,26 +118,45 @@ export async function sendTask(ctx, { sessionId, task, timeoutSec, pollMs = 500 
     return { ok: false, status: 503, error: 'sessionQuery.readSession is unavailable' };
   }
 
+  let root;
+  if (readOnlyRoot !== undefined) {
+    try {
+      if (!watcher?.canScope) throw new Error('Scoped tools unavailable');
+      root = project(readOnlyRoot);
+      const item = (await controller.list({}, AbortSignal.timeout(5000))).items.find(s => s.sessionId === target);
+      if (!item || item.running || project(item.cwd) !== root) throw new Error('Expected idle session in readOnlyRoot');
+    } catch (error) { return { ok: false, status: 400, error: error.message }; }
+  }
   let before;
   try { before = await query.readSession(target, AbortSignal.timeout(5000)); }
   catch (error) { return { ok: false, status: 404, error: `Unable to read target session: ${error?.message || error}` }; }
   const baselineSeq = eventSequence(before?.events);
-  const requestId = `dsh-agent-${randomUUID()}`;
-  const watch = { sessionId: target, requestId, baselineSeq };
+  const requestId = `dsh-agent-${options.codexClient === true ? 'codex-' : ''}${randomUUID()}`;
+  if (watcher?.busyScope(target, root)) return { ok: false, status: 409, error: 'Scoped task requires exclusive session' };
+  let expected;
+  try {
+    const config = await validateChoice(getService(ctx, 'llm'), options);
+    const agent = await sessionAgent(controller, target);
+    if (watcher?.pendingTask(target)) throw Error('已有任务正在执行，请等待原请求完成');
+    expected = configure(agent, config);
+  } catch (error) { return { ok: false, status: 400, error: error.message, sessionId: target }; }
+  const watch = { sessionId: target, requestId, baselineSeq, expected, ...(root && { readOnlyRoot: root }) };
   watcher?.add(watch);
   try {
     await controller.prompt({
       sessionId: target,
       requestId,
       mode: 'queue',
-      content: [{ type: 'text', text }],
+      content: [{ type: 'text', text: root ? '仅允许读取项目内普通文件。若使用 run_code，每次必须严格按此格式，仅替换路径，保留 JSON 双引号：inspect(await tools.read({"file_path":"file.txt"}))。禁止其他代码。\n' + text : text }],
     }, AbortSignal.timeout(20_000));
   } catch (error) {
+    if (error.name !== 'TimeoutError' && error.name !== 'AbortError') watcher?.rejected(watch);
     return { ok: false, status: 409, error: error?.message || String(error), sessionId: target, requestId };
   }
 
   if (watcher) {
     void watcher.refresh(target);
+    if (options.background) return {ok:true,status:'accepted',sessionId:target,requestId};
     return watcher.wait({ ...watch, timeoutSec }, signal);
   }
   const deadline = Date.now() + waitSeconds(timeoutSec) * 1000;
@@ -139,13 +169,24 @@ export async function sendTask(ctx, { sessionId, task, timeoutSec, pollMs = 500 
   return { ok: true, status: 'timeout', ...watch, messages: [] };
 }
 
-export async function createTestSessionAndRun(ctx, { cwd, task, timeoutSec } = {}, watcher, signal) {
+export async function createTestSessionAndRun(ctx, { cwd, task, timeoutSec, title, readOnlyRoot, ...options } = {}, watcher, signal) {
   const controller = getService(ctx, 'sessionController');
   if (typeof controller?.create !== 'function') {
     return { ok: false, status: 503, error: 'sessionController.create is unavailable' };
   }
   const targetCwd = String(cwd || '').trim();
   if (!targetCwd) return { ok: false, status: 400, error: 'cwd is required for isolated session creation' };
+  if (title !== undefined && (typeof title !== 'string' || !title.trim())) {
+    return { ok: false, status: 400, error: 'Non-empty title required' };
+  }
+  if (readOnlyRoot !== undefined) {
+    try {
+      if (!watcher?.canScope || project(readOnlyRoot) !== project(targetCwd)) throw new Error('Scoped tools unavailable or cwd mismatch');
+    } catch (error) { return { ok: false, status: 400, error: error.message }; }
+  }
+  try { await validateChoice(getService(ctx, 'llm'), options); }
+  catch (error) { return { ok: false, status: 400, error: error.message }; }
+  if (typeof controller.rename !== 'function') return { ok: false, status: 503, error: 'sessionController.rename is unavailable' };
   let created;
   try {
     created = await controller.create({ cwd: targetCwd }, AbortSignal.timeout(20_000));
@@ -154,7 +195,12 @@ export async function createTestSessionAndRun(ctx, { cwd, task, timeoutSec } = {
   }
   const sessionId = String(created?.sessionId || '').trim();
   if (!sessionId) return { ok: false, status: 502, error: 'sessionController.create returned no sessionId' };
-  return sendTask(ctx, { sessionId, task, timeoutSec }, watcher, signal);
+  let accepted;
+  try {
+    accepted = await controller.rename({ sessionId, title: sessionTitle(title, targetCwd) }, AbortSignal.timeout(5000));
+  } catch (error) { return { ok: false, status: 409, sessionId, error: error.message }; }
+  const result = await sendTask(ctx, { ...options, sessionId, task, timeoutSec, readOnlyRoot }, watcher, signal);
+  return { sessionId, ...result, ...(accepted && { title: accepted.title }) };
 }
 
 function parseRequestBody(request) {
@@ -191,6 +237,7 @@ export async function startAgentBridge(ctx, config = {}) {
     return data.events;
   });
   watcher.enableInteractions();
+  registerDashboard(ctx, watcher, discoveryFile + '.history.json');
   const server = createServer(async (request, response) => {
     const client = new AbortController();
     response.once('close', () => client.abort());
@@ -204,6 +251,15 @@ export async function startAgentBridge(ctx, config = {}) {
       if (request.url.startsWith('/events/') || request.url.startsWith('/watches/')) {
         return sendJson(response, 200, await watcher.handle(request.url, body, client.signal));
       }
+      if (request.url === '/models/list') return sendJson(response, 200, await catalog(getService(ctx, 'llm')));
+      if (request.url === '/sessions/config' || request.url === '/sessions/config/set') {
+        const config = request.url.endsWith('/set') ? await validateChoice(getService(ctx, 'llm'), body) : null;
+        const agent = await sessionAgent(getService(ctx, 'sessionController'), body.sessionId);
+        if (config && watcher.pendingTask(body.sessionId)) throw Error('已有任务正在执行');
+        const selected = config ? configure(agent, config) : actual(agent.model.current());
+        return sendJson(response, 200, { ok: true, sessionId: agent.id, selected,
+          lastRequest: actual(agent.session.requestHeader()?.config) });
+      }
       if (request.url === '/sessions/list') {
         const result = await listSessions(ctx);
         return sendJson(response, result.status || 200, result);
@@ -213,8 +269,21 @@ export async function startAgentBridge(ctx, config = {}) {
           return sendJson(response, 400, { ok: false, error: 'sessionId is required' });
         }
         const limit = Math.max(1, Math.min(100, Number(body.limit) || 20));
-        const result = await readSession(ctx, body.sessionId.trim(), limit);
+        const result = await readSession(ctx, body.sessionId.trim(), limit, body.beforeSeq);
         return sendJson(response, result.status || 200, result);
+      }
+      if (request.url === '/agents/list') {
+        return sendJson(response,200,await listAgents(ctx,watcher,body.parentId));
+      }
+      if (request.url === '/agents/stop') {
+        return sendJson(response,200,{ok:true,...await stopAgent(ctx,watcher,body)});
+      }
+      if (request.url === '/tasks/send' && !body.parentId) body.parentId=watcher.directParent(body.sessionId);
+      if (request.url === '/agents/create' || (request.url === '/tasks/send' && body.parentId)) {
+        try {
+          const result=await dispatchChild(ctx,watcher,body,client.signal,request.url === '/agents/create');
+          return sendJson(response,200,result);
+        } catch (e) { return sendJson(response,200,{ok:false,status:'rejected',error:e.message}); }
       }
       if (request.url === '/tasks/send') {
         const result = await sendTask(ctx, body, watcher, client.signal);
@@ -256,7 +325,9 @@ export async function startAgentBridge(ctx, config = {}) {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     },
   };
-  writeDiscoveryAtomic(services.discoveryFile, { version: 2, host, port, token, pid: process.pid, startedAt: new Date().toISOString() });
+  writeDiscoveryAtomic(services.discoveryFile, { version: 2, capabilities: {
+    scopedReads: watcher.canScope, titles: true, historyCursor: true, modelSelection: true, directAgents:true,
+  }, host, port, token, pid: process.pid, startedAt: new Date().toISOString() });
   return services;
 }
 

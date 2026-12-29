@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { choice, llm, resolveAgent } from './model-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -72,7 +73,9 @@ test('sendTask sends only to the explicitly selected session and returns new ass
   let readCalls = 0;
   const prompts = [];
   const ctx = {
+    llm,
     sessionController: {
+      resolveAgent,
       async prompt(request) { prompts.push(request); },
       async list() {
         listCalls += 1;
@@ -86,14 +89,15 @@ test('sendTask sends only to the explicitly selected session and returns new ass
           { seq: 4, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'old result' }] } } },
           ...(readCalls > 1 ? [
             { seq: 5, type: 'user/message', data: { content: [{ type: 'text', text: 'new task' }] } },
-            { seq: 6, type: 'assistant/message', time: 'now', data: { message: { content: [{ type: 'text', text: 'new result' }] } } },
-            { seq: 7, type: 'turn/end', data: { reason: { kind: 'completed' } } },
+            { seq: 6, type: 'request/header', data: {header:{config:choice}} },
+            { seq: 7, type: 'assistant/message', time: 'now', data: { message: { content: [{ type: 'text', text: 'new result' }] } } },
+            { seq: 8, type: 'turn/end', data: { reason: { kind: 'completed' } } },
           ] : []),
         ] };
       },
     },
   };
-  const result = await sendTask(ctx, { sessionId: 's-target', task: 'do a small task', timeoutSec: 1, pollMs: 100 });
+  const result = await sendTask(ctx, { ...choice, sessionId: 's-target', task: 'do a small task', timeoutSec: 1, pollMs: 100 });
   assert.equal(prompts.length, 1);
   assert.equal(prompts[0].sessionId, 's-target');
   assert.equal(prompts[0].mode, 'queue');
@@ -110,7 +114,9 @@ test('sendTask rejects missing explicit session and task before touching DSH ser
 
 test('sendTask reports a failed DSH turn instead of claiming it completed', async () => {
   const ctx = {
+    llm,
     sessionController: {
+      resolveAgent,
       async prompt() {},
       async list() { return { items: [{ sessionId: 's-target', running: false }] }; },
     },
@@ -125,7 +131,7 @@ test('sendTask reports a failed DSH turn instead of claiming it completed', asyn
       },
     },
   };
-  const result = await sendTask(ctx, { sessionId: 's-target', task: 'small task', timeoutSec: 1, pollMs: 100 });
+  const result = await sendTask(ctx, { ...choice, sessionId: 's-target', task: 'small task', timeoutSec: 1, pollMs: 100 });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'failed');
   assert.match(result.error, /TLS failed/);
@@ -134,8 +140,11 @@ test('sendTask reports a failed DSH turn instead of claiming it completed', asyn
 test('isolated session test helper requires a working directory and uses only its created session', async () => {
   let promptTarget = '';
   const ctx = {
+    llm,
     sessionController: {
+      resolveAgent,
       async create(options) { assert.equal(options.cwd, 'E:/isolated'); return { sessionId: 'new-session' }; },
+      rename: request => request,
       async prompt(request) { promptTarget = request.sessionId; },
       async list() { return { items: [{ sessionId: 'new-session', running: false }] }; },
     },
@@ -143,7 +152,8 @@ test('isolated session test helper requires a working directory and uses only it
       async readSession() { return { events: [] }; },
     },
   };
-  const result = await createTestSessionAndRun(ctx, { cwd: 'E:/isolated', task: 'report only the word ready', timeoutSec: 1, pollMs: 100 });
+  const result = await createTestSessionAndRun(ctx, { ...choice, cwd: 'E:/isolated', task: 'report only the word ready', timeoutSec: 1, pollMs: 100 });
   assert.equal(promptTarget, 'new-session');
   assert.equal(result.sessionId, 'new-session');
+  assert.equal(result.title, 'GPT · isolated');
 });

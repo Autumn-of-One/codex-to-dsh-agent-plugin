@@ -13,16 +13,35 @@
 | MCP 工具 | 参数 | 用途 |
 | --- | --- | --- |
 | `dsh_list_sessions` | 无 | 返回会话列表，`running` 表示是否正在运行 |
-| `dsh_read_session` | `sessionId`, `limit?` | 读取最近 1～100 条事件，默认 20 条。事件数与对话轮数不同 |
-| `dsh_send_task` | `sessionId`, `task`, `timeoutSec?` | 排队发送任务，等待中途请求或回合结束 |
+| `dsh_read_session` | `sessionId`, `limit?`, `beforeSeq?` | 每页 1～100 条事件，默认 20 条，按序号向前翻页 |
+| `dsh_list_models` | 无 | 列出模型及可用思考等级，查询失败的条目见 unavailable |
+| `dsh_get_session_config` | `sessionId` | 查看 selected 当前选择及 lastRequest 最近实际请求 |
+| `dsh_set_session_config` | `sessionId`, `provider`, `model`, `reasoningEffort` | 只设置指定空闲会话 |
+| `dsh_send_task` | `sessionId`, `task`, `provider`, `model`, `reasoningEffort`, `timeoutSec?`, `readOnlyRoot?` | 向空闲会话派发，等待中途请求或回合结束 |
 | `dsh_respond` | `sessionId`, `eventId`, `answers?`, `decision?` | 回答原生提问、处理单次授权或交回桌面 |
-| `dsh_create_test_session` | `cwd`, `task`, `timeoutSec?` | 创建测试会话并立即执行任务 |
+| `dsh_create_test_session` | `cwd`, `task`, `provider`, `model`, `reasoningEffort`, `timeoutSec?`, `title?`, `readOnlyRoot?` | 模型校验通过后创建并派发 |
 | `dsh_watch_session` | `sessionId` | 持续监听当前未完成回合和后续回合 |
 | `dsh_wait_event` | `sessionId?`, `requestId?`, `timeoutSec?` | 等待匹配的未确认结果，建议指定请求或会话 |
 | `dsh_get_events` | `sessionId?`, `requestId?` | 列出当前待答请求和未确认的最终结果 |
 | `dsh_ack_event` | `eventId` | 确认已审阅的结果，从待确认列表移除 |
 | `dsh_list_watches` | 无 | 查看仍在监听的任务、持续监听和读取错误 |
 | `dsh_unwatch_session` | `sessionId`, `requestId?` | 省略请求 ID 时停止该会话的持续监听，指定时移除对应任务监听 |
+
+### 普通会话的只读调研、命名和历史
+
+首次派发前，Codex 使用 `dsh_list_models` 核对用户选定的提供方和模型，用户未指定时先询问。同一对话沿用用户选择，逐任务分配思考等级。仅无可选等级的模型使用 `default`。后续派发仍需显式传入三项参数。插件不改桌面全局默认值，运行中或有未结束任务时拒绝改配。任务完成后对比 `expected`、`actual` 与 `verified`。思考等级表示 DSH 请求参数，不能据此推断上游服务的内部计算量。旧版 MCP 客户端须重新加载工具列表。
+
+桌面端若仅提供 `run_code`，使用固定格式 `inspect(await tools.read({"file_path":"file.txt"}))`。插件只提取 JSON 路径并重新生成单次读取调用，拒绝其他程序和额外参数。
+
+指定 `readOnlyRoot` 时，传入与会话工作目录相同的绝对项目路径，使用空闲会话。任务期间仅放行该会话的 `read` 工具读取项目内普通文件。终端、代码执行、写入、子任务和目录枚举均被拦截。请给出要读的文件路径。等待超时仍保留约束，匹配回合结束后释放。期间不要手动向同一会话发任务或卸载插件。未指定该参数时沿用宿主权限。此功能只约束经宿主工具钩子执行的操作，无法隔离会话已有上下文或宿主自动加载的信息。
+
+插件新建的普通会话统一使用 `GPT · 标题`，省略 `title` 时使用工作目录名。已有 GPT 前缀不重复添加，继续已有会话时不改名。标题由宿主保存，命名失败时不会派发任务。首次读历史省略 `beforeSeq`，若 `hasMore` 为真，下一次传回 `nextBeforeSeq` 作为排他的上界。每页内部从旧到新排列。带筛选条件的超时结果仅包含匹配会话的读取错误，全局排查用 `dsh_list_watches`。
+
+### 可视化调研结论
+
+首版已采用 DSH 内嵌面板。前端通过宿主认证通道访问 `GET /api/dsh-agent-monitor`，每次请求结束后间隔 3 秒刷新。详见[开发交接](./HANDOFF.md)。下段保留早期独立 Web 方案的调研结论，当前无需启动独立服务。
+
+首版可独立运行本机只读服务，复用会话列表、历史、待处理事件和监听列表。令牌仅由服务端持有。展示时不调用确认或答复接口，避免干扰 Codex。事件序号用于还原 DSH 工具调用和可见消息，插件之外的 Codex 操作无法完整还原。事项的父子关系、任务和写入记录来自独立的 SQLite 账本。后续需要逐条推送时再接入宿主事件总线和 SSE。现有回合结束通知不提供完整的逐步推送。
 
 ### 中途提问与单次授权
 
@@ -48,6 +67,9 @@
 ```json
 {
   "sessionId": "<目标会话 ID>",
+  "provider": "<用户所选模型的提供方 ID>",
+  "model": "<用户所选模型的 ID>",
+  "reasoningEffort": "medium",
   "task": "只读分析测试失败原因，返回复现步骤。",
   "timeoutSec": 30
 }

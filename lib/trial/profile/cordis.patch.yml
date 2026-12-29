@@ -9,8 +9,8 @@
         compat:
           thinkingFormat: deepseek
         models:
-        - id: antdigital/deepseek-v4.1-flash-1214
-          name: deepseek-v4.1-flash-1214 · antdigital
+        - id: !!js process.env.TRIAL_MODEL
+          name: !!js process.env.TRIAL_MODEL
           contextWindow: 1000000
           maxTokens: 128000
           input:
@@ -23,8 +23,8 @@
 - id: agent-default-model
   config:
     provider: magpie
-    model: antdigital/deepseek-v4.1-flash-1214
-    reasoningEffort: medium
+    model: !!js process.env.TRIAL_MODEL
+    reasoningEffort: !!js process.env.TRIAL_EFFORT
 - id: subagent
   config:
     maxActiveSubagents: 3
