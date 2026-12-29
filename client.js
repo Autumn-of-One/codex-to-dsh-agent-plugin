@@ -167,9 +167,7 @@ window.__ModuleLoader__.load({
 .dam header>.line{flex-wrap:wrap}
 .dam .routing{container-type:inline-size}
 .dam .project-filter{display:flex;align-items:center;gap:10px;margin-bottom:16px;font-size:14px;font-weight:600}
-.dam .project-filter select{min-width:0;max-width:100%;width:340px;font-weight:400}
-.dam .routing select,.dam .project-filter select{max-width:100%;color:var(--ink);background:var(--bg);font:inherit;font-size:13px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;margin-bottom:12px}
-.dam .project-filter select{margin-bottom:0}
+.dam .project-filter select{min-width:0;max-width:100%;width:340px;color:var(--ink);background:var(--bg);font:inherit;font-size:13px;padding:7px 9px;border:1px solid var(--line);border-radius:9px}
 .dam .route{border-radius:15px;overflow:hidden;border:1px solid var(--line);margin-bottom:14px}
 .dam .route:last-child{margin-bottom:0}
 .dam .route-head,.dam .route-log,.dam .pool{padding:12px 16px}
@@ -225,11 +223,13 @@ window.__ModuleLoader__.load({
 .dam .pool-head small{font-size:12px}
 .dam .pool{border-top:1px solid var(--line)}
 .dam .pool-head>.inline{color:var(--tone);font-weight:600}
-.dam .sleepers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,138px),1fr));gap:9px;margin-top:10px}
+.dam .sleepers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,184px),1fr));gap:9px;margin-top:10px}
 .dam .sleepers button{display:block;text-align:left;justify-content:space-between;min-width:0;overflow-wrap:anywhere;padding:10px;background:var(--soft);font-size:13px}
 .dam .sleepers .line{gap:6px}
 .dam .sleepers .line span{margin-right:auto}
-.dam .sleepers .track{margin-top:10px;height:5px}
+.dam .sleepers .usage{display:grid;grid-template-columns:minmax(0,1fr) 32px 66px;text-align:right;align-items:center;gap:9px;margin-top:9px;font-size:12px;color:var(--muted);font-weight:550;line-height:18px}
+.dam .sleepers .usage b{white-space:nowrap;text-align:center;color:var(--tone);border-left:1px solid var(--line);padding-left:9px;font-weight:600}
+.dam .sleepers .track{height:5px;margin:0}
 .dam .sleepers button:hover{background:var(--tint)}
 .dam .sleepers button svg:first-child{color:var(--tone)}
 .dam .sleepers button svg:last-child{transform:rotate(-90deg)}
@@ -457,31 +457,24 @@ window.__ModuleLoader__.load({
             h('div',{className:'sleepers'},list.map(r=>h('button',{key:r.id,'data-state':r.status,onClick:()=>inspect(r.id)},
               h('div',{className:'line'},glyph('branch',15),h('span',null,r.title),arrow()),
               s==='sleep' && r.status==='stopped' && h('span',{className:'inline tag'},glyph('stopped',14),labels.stopped),
-              s==='sleep' && (r.percent==null?h('small',null,'上下文未知'):h('div',{className:'track'},
-                h('div',{style:{width:r.percent+'%',background:r.percent>=90?'#ed5264':r.percent>=75?'#ef9716':'var(--tone)'}})))))));
+              s==='sleep' && h('div',{className:'usage'},
+                h('div',{className:'track',title:'上下文用量 '+pct(r)},h('div',{style:{width:(r.percent??0)+'%',background:r.percent>=90?'#ed5264':r.percent>=75?'#ef9716':'var(--tone)'}})),
+                h('span',{title:'上下文用量'},pct(r)),
+                h('b',{title:'思考等级'},effortName(r.model)||'—'))))));
         }));
     }
     function RouteProject({ path, rows, inspect }) {
-      const [chosen,choose]=useState('');
       const byParent=new Map();
       for (const r of rows) if (r.parentId) {
         if (!byParent.has(r.parentId)) byParent.set(r.parentId,[]);
         byParent.get(r.parentId).push(r);
       }
       const roots=rows.filter(r=>!r.topic && (!r.parentId||byParent.has(r.id)));
-      const involved=r=>active(r)||r.motion || byParent.get(r.id)?.some(c=>active(c)||c.motion);
-      const running=roots.filter(involved);
-      const idle=roots.filter(r=>!involved(r)).sort((a,b)=>(b.end||0)-(a.end||0));
-      const selected=idle.find(r=>r.id===chosen) || (!running.length && (idle.find(r=>byParent.has(r.id))||idle[0]));
-      const visible=selected?[...running,selected]:running;
       const topics=rows.filter(r=>r.topic);
       return h('div',{className:'project routing'},
         h('div',{className:'project-head'},h('span',{className:'folder'},glyph('folder',22)),
           h('div',null,h('h3',null,path.split(/[\\/]/).filter(Boolean).pop()||path),h('div',{className:'path muted'},path))),
-        idle.length>0 && h('select',{'aria-label':'查看历史会话',value:selected?.id||'',onChange:e=>choose(e.target.value)},
-          running.length>0 && h('option',{value:''},'查看历史会话 · '+idle.length),
-          idle.map(r=>h('option',{key:r.id,value:r.id},r.title+' · '+stateName(r)))),
-        visible.map(root=>h(Route,{key:root.id,root,agents:byParent.get(root.id)||[],inspect})),
+        roots.map(root=>h(Route,{key:root.id,root,agents:byParent.get(root.id)||[],inspect})),
         topics.length>0 && h('div',{className:'grid'},topics.map(r=>agent(r,false))));
     }
     function AgentDialog({ id, rows, close }) {
