@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dashboard, occupancy, topics } from '../lib/dashboard.js';
+import { dashboard, occupancy, summarize, topics } from '../lib/dashboard.js';
 import { open } from '../lib/trial/state.mjs';
 import { randomUUID } from 'node:crypto';
 
@@ -30,6 +30,35 @@ test('only Codex turns and queued Codex requests appear, even in mixed sessions'
   assert.deepEqual((await snapshot()).rows.map(r=>r.id),['queued','active']);
   sessions.active.push(message('manual',2));
   assert.deepEqual((await snapshot()).rows.map(r=>r.id),['queued']);
+});
+
+test('rebuilds two projects after a non-Codex turn without restoring dispatch permission', async () => {
+  const items = [{sessionId:'plugin',cwd:'plugin',running:true},{sessionId:'site',cwd:'site'}];
+  const end = {type:'turn/end',seq:4,time:1030,data:{reason:{kind:'completed'}}};
+  const plugin = {
+    projections:{values:{subagentCatalog:[{id:'prior',mode:'continuable'},{id:'later'}]}},
+    events:[{type:'turn/start',seq:1,time:1000}, message(requestId,2),
+      {type:'subagent/catalog',seq:3,data:{childId:'prior',childCreatedAt:1010}}, end,
+      {type:'turn/start',seq:5,time:1050}, message('dsh-agent-'+randomUUID(),6),
+      {type:'subagent/catalog',seq:7,data:{childId:'later',childCreatedAt:1060}}],
+  };
+  const services = {
+    sessionController:{list:()=>({items})},
+    sessionQuery:{observeSession:id=>id==='plugin'?plugin:{events:id==='site'?[message(requestId),end]:[end]}},
+  };
+  const snapshot = () => dashboard({get:k=>services[k]}, {handle:()=>({watches:[],events:[]})},
+    join(tmpdir(),'missing-dsh-monitor-fixture'))();
+  assert.equal(summarize(plugin).delegated,false);
+  assert.deepEqual((await snapshot()).rows.map(r=>[r.id,r.historical,r.status]),[
+    ['plugin',true,'completed'],['prior',false,'sleep'],['site',false,'completed']]);
+  items[0].running=false;
+  plugin.events.push({...end,seq:8,time:1100,data:{reason:{kind:'failed'}}});
+  assert.equal((await snapshot()).rows[0].end,1030);
+  plugin.events[5]=message('desktop',6);
+  assert.equal((await snapshot()).rows[0].historical,true);
+  assert.equal(summarize(plugin).delegated,false);
+  items[0].archived=true;
+  assert.deepEqual((await snapshot()).rows.map(r=>r.id),['site']);
 });
 
 test('legacy registration is limited to the completed session/request pair', async () => {

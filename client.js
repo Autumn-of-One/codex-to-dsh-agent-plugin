@@ -166,7 +166,10 @@ window.__ModuleLoader__.load({
 .dam .views button[aria-pressed=true]{color:var(--blue);background:var(--bg);box-shadow:0 2px 6px #17397219;font-weight:650}
 .dam header>.line{flex-wrap:wrap}
 .dam .routing{container-type:inline-size}
-.dam .routing select{max-width:100%;color:var(--ink);background:var(--bg);font:inherit;font-size:13px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;margin-bottom:12px}
+.dam .project-filter{display:flex;align-items:center;gap:10px;margin-bottom:16px;font-size:14px;font-weight:600}
+.dam .project-filter select{min-width:0;max-width:100%;width:340px;font-weight:400}
+.dam .routing select,.dam .project-filter select{max-width:100%;color:var(--ink);background:var(--bg);font:inherit;font-size:13px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;margin-bottom:12px}
+.dam .project-filter select{margin-bottom:0}
 .dam .route{border-radius:15px;overflow:hidden;border:1px solid var(--line);margin-bottom:14px}
 .dam .route:last-child{margin-bottom:0}
 .dam .route-head,.dam .route-log,.dam .pool{padding:12px 16px}
@@ -487,6 +490,7 @@ window.__ModuleLoader__.load({
     }
     function Panel() {
       const [routes,setRoutes]=useState(true);
+      const [filter,setFilter]=useState('');
       const [selected,inspect]=useState(null);
       const [data, setData] = useState(null), [error, setError] = useState(false), [notice, notify] = useState('');
       const [rev, refresh] = useState(0);
@@ -526,6 +530,7 @@ window.__ModuleLoader__.load({
               state: changed.some(r => r.status === 'failed') ? 'failed' : changed.some(r => r.status === 'stopped') ? 'stopped' : 'completed',
               text: changed.map(r => r.title + ' · ' + (r.reason === 'completed' ? '已完成' : labels[r.status])).join('，'),
             });
+            for (const row of snapshot.rows) if (row.historical) row.title += ' · Codex 历史';
             previous.current = new Map(snapshot.rows.map(r => [r.id, r]));
             clearTimeout(clearMotion);
             if (snapshot.rows.some(r=>r.motion)) clearMotion=setTimeout(()=>{
@@ -538,15 +543,19 @@ window.__ModuleLoader__.load({
         update(); return () => { clearTimeout(timer); clearTimeout(clearMotion); controller.abort(); };
       }, [rev]);
       useEffect(() => { const timer = setTimeout(() => notify(''), 6500); return () => clearTimeout(timer); }, [notice]);
-      const rows = data?.rows || [];
-      const groups = new Map();
+      const projects = new Map();
       const projectById=new Map();
-      for (const r of rows) {
-        const root = (routes && projectById.get(r.parentId)) || r.projectRoot || r.cwd;
+      for (const r of data?.rows || []) {
+        const root = projectById.get(r.parentId) || r.projectRoot || r.cwd;
         projectById.set(r.id,root);
-        if (!groups.has(root)) groups.set(root, []);
-        groups.get(root).push(r);
+        if (!projects.has(root)) projects.set(root, []);
+        projects.get(root).push(r);
       }
+      const paths = [...projects.keys()].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+      const name = path => path.split(/[\\/]/).filter(Boolean).pop() || path;
+      const chosen = projects.has(filter) ? filter : '';
+      const groups = chosen ? new Map([[chosen,projects.get(chosen)]]) : projects;
+      const rows = chosen ? projects.get(chosen) : data?.rows || [];
       const live = [], history = [];
       for (const pair of groups) (pair[1].some(active) ? live : history).push(pair);
       const display=([path,list])=>routes?h(RouteProject,{key:path,path,rows:list,inspect}):project([path,list]);
@@ -561,6 +570,11 @@ window.__ModuleLoader__.load({
         error && h('div', { className: 'notice' }, '连接中断，正在重试。', data && '当前显示上次快照。'),
         data?.partial && h('div', { className: 'notice' }, '部分会话暂不可用，统计可能不完整。'),
         !routes && notice && h('div', { className: 'toast', role: 'status', 'data-state': notice.state, key: notice.text }, glyph(notice.state, 20), notice.text),
+        data && h('label',{className:'project-filter'},glyph('folder',18),'项目',
+          h('select',{'aria-label':'筛选项目',value:chosen,title:chosen || '全部项目',onChange:e=>{setFilter(e.target.value);inspect(null);notify('');}},
+            h('option',{value:''},'全部项目（'+paths.length+'）'),
+            paths.map(path=>h('option',{key:path,value:path,title:path},
+              paths.some(p=>p!==path && name(p)===name(path)) ? path : name(path))))),
         data && h('div', { className: 'stats' }, ['running','waiting','completed','failed'].map((s,i) => stat(rows,s,i))),
         data && (!routes || !rows.length) && !live.length && !error && !data.partial && h('div', { className: 'idle' },
           h('div', null, h('b', null, '暂无活跃任务'), h('small', null, '正在监听 Codex 委派')),
