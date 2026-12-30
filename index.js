@@ -191,6 +191,7 @@ export async function sendTask(ctx, { sessionId, task, timeoutSec, pollMs = 500,
     if (error.name !== 'TimeoutError' && error.name !== 'AbortError') watcher?.rejected(watch);
     return { ok: false, status: 409, error: error?.message || String(error), sessionId: target, requestId };
   }
+  watcher?.acceptedMain?.(watch);
 
   if (watcher) {
     void watcher.refresh(target);
@@ -330,14 +331,16 @@ export async function startAgentBridge(ctx, config = {}) {
         const requests = new Set(watches.map(w=>w.requestId));
         const snapshot = watcher.snapshot();
         const events = snapshot.events.filter(e=>belongs(e) || e.requestIds?.some(r=>requests.has(r)))
-          .map(({sessionId,requestId,eventId,status,verified,requestIds,backupDir})=>({sessionId,requestId,eventId,status,verified,requestIds,backupDir}));
+          .map(({sessionId,requestId,eventId,status,verified,requestIds,backupDir,supervision})=>({sessionId,requestId,eventId,status,verified,requestIds,backupDir,
+            ...(supervision !== undefined && {supervision})}));
         for (const w of watches) {
           const error = snapshot.errors[w.sessionId];
           if (error) issues.push({sessionId:w.sessionId,error});
         }
         const delegation = watcher.delegation(cwd);
+        const team = watcher.takeover(cwd, ids, agents, watches);
         return sendJson(response,200,{ok:true,instructions,root:cwd,partial:issues.length>0,issues,mainIds:ids,agents,
-          watches:watches.map(w=>activity(w,agents,events)),events,usage:sumUsage(agents.map(a=>a.usage)),delegation});
+          watches:watches.map(w=>activity(w,agents,events)),events,usage:sumUsage(agents.map(a=>a.usage)),delegation,team});
       }
       if (request.url === '/health') {
         await Promise.all(Object.keys(watcher.snapshot().errors).map(id=>watcher.refresh(id)));

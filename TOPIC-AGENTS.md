@@ -4,6 +4,8 @@
 
 > **旧事项边界。** Codex 调用 `dsh_delegate` 派发新任务会被拒绝，`dsh_topics`、`dsh_trial_status`、`dsh_trial_review` 仍可供 Codex 查询、核对和审阅历史；其他客户端可继续旧流程。旧事项不会自动挂接到新的主会话、子代理或调度记录，历史账本和记录保留。
 
+本页旧事项流程不使用现行桌面调度的 `team` 接管档案、`duty`/`replaces`、`schedulerId` 占用检查、30 秒监管巡检或 `dsh_review_progress`，也不会从 `team.model` 自动沿用模型。旧事项继续使用自己的账本和 `dsh_delegate` 参数；现行桌面调度的模型与压缩流规则见[技术文档](./TECHNICAL.md)，不改变本页旧事项接口。
+
 以下旧事项接口仅适用于继续兼容旧事项的客户端。每次调用 `dsh_delegate` 都要传用户选定的 `provider` 和 `model`，以及 Codex 根据任务分配的 `reasoningEffort`。当前独立宿主使用 magpie，支持 low、medium、high 与所选模型实际支持等级的交集。一个批次共享选择，不同等级请分批派发。模型或等级变化时使用新请求 ID。子会话首次启动和再次唤醒都检查实际调用，结果中查看每项的 `actual` 和 `verified`。未明确指定模型时先问用户，不沿用账本上次记录作为授权。
 
 旧事项账本为每个项目保存独立的主题目录和 DSH 父子会话。SQLite 数据默认放在用户目录的 .dsh/dsh-agent-trial。此目录名沿用早期试用版以保留已建立的会话记录。可设置 DSH_AGENT_TRIAL_DATA 改用其他绝对目录。

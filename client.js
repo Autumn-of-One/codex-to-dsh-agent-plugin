@@ -5,6 +5,7 @@ window.__ModuleLoader__.load({
     const { createElement: h, useState, useEffect } = React;
     const key = 'dsh-agent-monitor';
     const labels = { running: '工作中', waiting: '等待中', stopped: '已停止', failed: '异常', completed: '已完成', sleep: '休眠' };
+    const supervisionLabels = { normal: '正常', check: '检查', warning: '警告', intervene: '介入', reschedule: '重排' };
     function Icon({ size = 18 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinejoin: 'round', strokeLinecap: 'round' },
         h('rect', { x: 2, y: 4, width: 20, height: 15, rx: 3 }), h('path', { d: 'M5 12h4l2-5 3 9 2-4h3M9 22h6' }));
@@ -133,6 +134,19 @@ window.__ModuleLoader__.load({
 .dam .notice{border-left:3px solid #da9216;padding:8px 14px;margin-bottom:14px;background:#da921611}
 .dam .toast{padding:13px 16px;background:var(--tint);border:1px solid var(--edge);box-shadow:0 6px 24px #162e4e12;border-radius:12px;margin-bottom:16px;animation:dam-in .34s ease,dam-out .32s 6.15s ease forwards;overflow-wrap:anywhere}
 .dam .toast svg{color:var(--tone)}
+.dam .supervision{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;min-width:0;max-width:100%;font-size:12px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere;word-break:break-word}
+.dam .supervision>*{min-width:0;max-width:100%}
+.dam .supervision[data-level=normal]{--sv:#2a9d78}
+.dam .supervision[data-level=check]{--sv:#c28a12}
+.dam .supervision[data-level=warning]{--sv:#d97706}
+.dam .supervision[data-level=intervene]{--sv:#e04b64}
+.dam .supervision[data-level=reschedule]{--sv:#8b5cf6}
+.dam .supervision .sv-level b{font-weight:680;color:color-mix(in srgb,var(--sv) 78%,var(--ink))}
+.dam .supervision .sv-progress{color:var(--muted);font-variant-numeric:tabular-nums}
+.dam .supervision .sv-reason{flex:1 1 100%;color:var(--ink);overflow-wrap:anywhere;word-break:break-word}
+.dam .supervision .sv-corrections{color:var(--muted);font-variant-numeric:tabular-nums}
+.dam article>.supervision{margin-top:8px;padding:6px 9px;border-radius:9px;border:1px solid var(--line);border-left:3px solid var(--sv);background:var(--soft)}
+.dam .node .supervision{margin-top:0;padding:5px 7px;border-radius:8px;border:1px solid color-mix(in srgb,var(--sv) 22%,var(--bg));border-left:3px solid var(--sv);background:color-mix(in srgb,var(--sv) 6%,var(--bg))}
 .dam footer{margin-top:18px;line-height:1.8}
 @keyframes dam-in{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
 @keyframes dam-out{to{opacity:0;transform:translateY(-5px)}}
@@ -278,6 +292,33 @@ window.__ModuleLoader__.load({
     const badge = n => h('span', { className: 'badge' }, n);
     const active = row => row.status === 'running' || row.status === 'waiting';
     const inPool = row => row.status === 'sleep' || (row.status === 'stopped' && row.resumable);
+    function progressAgo(at) {
+      if (!Number.isFinite(at)) return '';
+      const sec = Math.max(0, Math.floor((Date.now() - at) / 1000));
+      if (sec < 60) return sec + ' 秒前';
+      const minutes = Math.floor(sec / 60);
+      if (minutes < 60) return minutes + ' 分钟前';
+      const hours = Math.floor(minutes / 60);
+      return hours < 24 ? hours + ' 小时前' : Math.floor(hours / 24) + ' 天前';
+    }
+    function Supervision({ row }) {
+      const s = row.supervision;
+      const at = Number.isFinite(s?.lastProgressAt) ? s.lastProgressAt : null;
+      const [, tick] = useState(0);
+      useEffect(() => {
+        if (at == null) return;
+        const id = setInterval(() => tick(v => v + 1), 1000);
+        return () => clearInterval(id);
+      }, [at]);
+      if (!active(row) || !s || !supervisionLabels[s.level] || row.waiting === 'waiting_approval') return null;
+      const abnormal = s.level !== 'normal';
+      const corrections = Number.isFinite(s.corrections) ? Math.max(0, Math.trunc(s.corrections)) : 0;
+      return h('div', { className: 'supervision', 'data-level': s.level, role: 'status' },
+        h('span', { className: 'sv-level' }, '监管等级 ', h('b', null, supervisionLabels[s.level])),
+        at != null && h('span', { className: 'sv-progress', title: new Date(at).toLocaleString('zh-CN') }, '最近进展 ', progressAgo(at)),
+        abnormal && s.reason && h('span', { className: 'sv-reason', title: String(s.reason) }, '原因：', String(s.reason)),
+        abnormal && h('span', { className: 'sv-corrections' }, '纠偏 ', corrections, ' 次'));
+    }
     function ProgressTime({ start }) {
       const [, tick] = useState(0);
       useEffect(() => {
@@ -305,6 +346,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'line' }, name, h('span', { className: 'inline tag', key: state },
           status === 'running' ? h('span', { className: 'bars', 'aria-hidden': true }, h('i'), h('i'), h('i')) : glyph(status, 14), state)), desc,
         h('div', { className: 'line muted' }, h('span', null, '上下文 ', usage), h(ProgressTime, { start: row.start })),
+        h(Supervision, { row }),
         h('div', { className: 'track' }, h('div', { style: { width: (percent || 0) + '%', background: percent >= 90 ? '#f05264' : percent >= 75 ? '#ef920b' : undefined } })),
         h('details', { className: 'task' }, h('summary', null, '任务详情', arrow()), path));
     }
@@ -405,6 +447,7 @@ window.__ModuleLoader__.load({
         h('div',{className:'muted'},
           h('span',{className:'model-name',title:row.model?.model},shortModel(row)),
           row.model?.model && h('div',null,[effortName(row.model), !row.requested && '配置值'].filter(Boolean).join(' · '))),
+        h(Supervision,{row}),
         h('div',null,h('div',{className:'line muted'},h('span',null,'上下文 ',pct(row)),active(row)?h(ProgressTime,{start:row.start}):duration(row)),
           h('div',{className:'track'},h('div',{style:{width:(row.percent||0)+'%',background:row.percent>=90?'#ed5264':row.percent>=75?'#ef9716':'var(--wire)'}}))));
     }
