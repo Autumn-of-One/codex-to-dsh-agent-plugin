@@ -27,7 +27,7 @@ const modelFields = {
 const modelKeys = Object.keys(modelFields);
 function tool(name, path, description, properties, required = []) {
   routes.set(name, path);
-  if (['/tasks/send','/agents/create','/sessions/create-test'].includes(path)) description = '先 dsh_resume 读规则，核对模型、写入范围与备份，完成后独立验收。'+description;
+  if (['/tasks/send','/agents/create','/sessions/create-test'].includes(path)) description = '先 dsh_resume 读规则，核对模型、writeScope、备份与验收责任；授权内能委派的必须委派，独立无冲突的任务必须并行并传 background=true，不重复已受理请求。'+description;
   return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } };
 }
 const timeoutSec = { type: 'number', minimum: 1, maximum: maxWaitSec, default: maxWaitSec };
@@ -46,7 +46,7 @@ const coordination = {
   backupDir:{...string,description:'同一任务各路共用的工作区 .backup/YYYYMMDD-HHmmss 绝对路径，首次备份不得覆盖。'},
 };
 const tools = [
-  tool('dsh_resume','/resume','DSH Agent 协作第一步。Codex 必读返回的 instructions。按项目查询原任务、占用、等待授权、未确认回执、上下文和用量，不派发、不确认。',{root:projectPath},['root']),
+  tool('dsh_resume','/resume','DSH Agent 协作第一步。Codex 必须读取返回的 instructions，用于委派、接管和验收。同时返回本项目实际状态与 delegation：pending=在途 Codex 请求数；finished=保留的已结束请求数；children=其中的子请求数；parallel=派发时本项目另有在途 Codex 请求的已结束记录数，不是真实同时运行证明；records=最近已结束记录（旧→新，全局最多 100 条，按 requestId 去重，只计 dsh-agent-codex- 前缀，ack 与重启后仍保留，不含任务正文；每项含 requestId、sessionId、可选 parentId、status、parallel、writeScope）。只观察经过插件的派发，不派发、不确认、不改变计数。',{root:projectPath},['root']),
   tool('dsh_health','/health','Check bridge, session list, providers and monitor counts without starting tasks.',{}),
   tool('dsh_list_models','/models/list','先 dsh_resume 读取协作规则。List available model IDs and reasoning levels. Required before the first delegation in a new conversation; if the user has not specified a model, you must ask the user to select one. Codex assigns effort.',{}),
   tool('dsh_get_session_config','/sessions/config','Read the current session selection and last actual request.',{sessionId:string},['sessionId']),
@@ -70,10 +70,10 @@ const tools = [
   { name: 'dsh_list_sessions', description: 'Required project routing check, with dsh_list_agents: list DSH sessions and their current running state. Reuse the project main session across conversations; create one only when missing.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'dsh_read_session', description: 'Read history newest page first. Pass nextBeforeSeq as beforeSeq to get older events.', inputSchema: { type: 'object', properties: { sessionId: { type: 'string' }, beforeSeq: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, required: ['sessionId'], additionalProperties: false } },
   tool('dsh_list_agents','/agents/list','Required project routing check, with dsh_list_sessions: list the Codex root and its reusable direct children, with available concurrency. Reuse child agents of the project main session; Codex schedules them independently.',{parentId:string},['parentId']),
-  tool('dsh_create_agent','/agents/create','Only when no suitable reusable child exists: Codex independently schedules a new continuable child of parentId by assigning its task directly. Use a unique 1-32 character lowercase name starting with a letter, then letters, digits or hyphens. Avoid lead. Reuse existing agents via dsh_send_task.',{...modelFields,parentId:string,name:string,title:string,task:string,...coordination,readOnlyRoot,timeoutSec,background},['parentId','name','task',...modelKeys]),
+  tool('dsh_create_agent','/agents/create','First read dsh_resume and delegate DSH-authorized work within scope. Only when no suitable reusable child exists: Codex independently schedules a new continuable child of parentId by assigning its task directly. Give a concise brief, dependencies, writeScope and acceptance criteria; dispatch all independent non-overlapping work with background:true, and batch when full. Use a unique 1-32 character lowercase name starting with a letter, then letters, digits or hyphens. Avoid lead. Reuse existing agents via dsh_send_task. Rejected requests never create records.',{...modelFields,parentId:string,name:string,title:string,task:string,...coordination,readOnlyRoot,timeoutSec,background},['parentId','name','task',...modelKeys]),
   tool('dsh_stop_agent','/agents/stop','Interrupt only a matching live Codex request. Keep waiting for final status.',filter,['sessionId','requestId']),
-  tool('dsh_send_task','/tasks/send','Default route for authorized project work: send to the verified project main session, keeping small tasks there; reuse a child by sessionId and parentId. Ask for model if unspecified. Wait by requestId on timeout. Acknowledge reviewed final events.',{...modelFields,sessionId:string,parentId:string,task:string,...coordination,readOnlyRoot,timeoutSec,background},['sessionId','task',...modelKeys]),
-  tool('dsh_create_test_session','/sessions/create-test','Create a missing project main session and dispatch its first task once. If rejected with sessionId, verify and reuse that main session.',{
+  tool('dsh_send_task','/tasks/send','First read dsh_resume and delegate DSH-authorized work within scope. Default route: send to the verified project main session, keeping small tasks there; reuse a child by sessionId and parentId. Ask for model if unspecified. Independent non-overlapping work must be dispatched with background:true, even while the main session is busy; track each requestId separately. Wait by requestId on timeout, acknowledge reviewed final events, and return failed acceptance to the original agent for repair.',{...modelFields,sessionId:string,parentId:string,task:string,...coordination,readOnlyRoot,timeoutSec,background},['sessionId','task',...modelKeys]),
+  tool('dsh_create_test_session','/sessions/create-test','First read dsh_resume; delegate DSH-authorized work within scope. Create a missing project main session and dispatch its first task once. If rejected with sessionId, verify and reuse that main session. Independent tasks use background:true and separate requestIds; never resend an accepted request.',{
     ...modelFields,title:string,cwd:string,task:string,...coordination,readOnlyRoot,timeoutSec,background,
     newMainRequested:{type:'boolean',description:'Only when the user explicitly requests a separate main session in this directory. Never use for busy sessions or retries.'},
   },['cwd','task',...modelKeys]),
@@ -170,7 +170,8 @@ input.on('line', async (line) => {
         const result = path.startsWith('trial/')
           ? await trial(message.params.name,args,{root:args.root,edit:args.edit===true,codexClient})
           : await call(path, args);
-        if (['/resume','/models/list','/sessions/list'].includes(path)) result.instructions = instructions;
+        // Prefer newer bridge instructions; a local copy is only an offline fallback.
+        if (['/resume','/models/list','/sessions/list'].includes(path) && !(typeof result?.instructions === 'string' && result.instructions.trim())) result.instructions = instructions;
         return ok(id, { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: result.ok === false });
       }
       default:

@@ -12,6 +12,8 @@
 
 | MCP 工具 | 参数 | 用途 |
 | --- | --- | --- |
+| `dsh_resume` | `root` | 返回当前项目规则、现场和 `delegation` 历史统计；不派发、不确认 |
+| `dsh_health` | 无 | 全局连接、监听及回执计数；不代表本项目分工 |
 | `dsh_list_sessions` | 无 | 返回会话列表与 `running` 状态；按实际绝对 `cwd` 核对项目，先找主会话 |
 | `dsh_read_session` | `sessionId`, `limit?`, `beforeSeq?` | 每页 1～100 条事件，默认 20 条，按序号向前翻页 |
 | `dsh_list_models` | 无 | 列出模型及可用思考等级，查询失败的条目见 `unavailable` |
@@ -21,9 +23,9 @@
 | `dsh_delegate` | `provider`, `model`, `reasoningEffort`, `root`, `requestId`, `jobs`, `edit?` | 旧事项兼容：Codex 新派发被拒绝；其他客户端可继续旧流程 |
 | `dsh_trial_status` | `root`, `requestId` | 旧事项兼容：查询历史请求状态、写入、备份和当前文件，供核对及中断恢复 |
 | `dsh_trial_review` | `root`, `requestId`, `reviewed` | 旧事项兼容：核对后用 `reviewed: true` 标记审阅，不重放任务 |
-| `dsh_send_task` | `provider`, `model`, `reasoningEffort`, `sessionId`, `task`, `parentId?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 默认派发入口：向核实过的项目主会话交小任务，或唤醒复用休眠子代理；等待中途请求或回合结束 |
+| `dsh_send_task` | `provider`, `model`, `reasoningEffort`, `sessionId`, `task`, `parentId?`, `writeScope?`, `backupDir?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 默认派发入口：向核实过的项目主会话交小任务，或唤醒复用休眠子代理；核对范围、模型和验收后分别等待 |
 | `dsh_respond` | `sessionId`, `eventId`, `answers?`, `decision?` | 回答原生提问、处理单次授权或交回桌面 |
-| `dsh_create_test_session` | `provider`, `model`, `reasoningEffort`, `cwd`, `task`, `newMainRequested?`, `title?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 默认仅项目主会话缺失、已归档或已被手动接管时创建并携首份任务；不得另发一次 |
+| `dsh_create_test_session` | `provider`, `model`, `reasoningEffort`, `cwd`, `task`, `newMainRequested?`, `title?`, `writeScope?`, `backupDir?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 默认仅项目主会话缺失、已归档或已被手动接管时创建并携首份任务；不得另发一次 |
 | `dsh_watch_session` | `sessionId` | 持续监听当前未完成回合和后续回合 |
 | `dsh_wait_event` | `sessionId?`, `requestId?`, `timeoutSec?` | 等待匹配的未确认结果，建议指定请求或会话 |
 | `dsh_get_events` | `sessionId?`, `requestId?` | 列出当前待答请求和未确认的最终结果 |
@@ -31,16 +33,17 @@
 | `dsh_list_watches` | 无 | 查看仍在监听的任务、持续监听和读取错误 |
 | `dsh_unwatch_session` | `sessionId`, `requestId?` | 省略请求 ID 时停止该会话的持续监听，指定时移除对应任务监听 |
 | `dsh_list_agents` | `parentId` | 以候选主会话 ID 核实归属、可复用直接子代理及并发余量 |
-| `dsh_create_agent` | `provider`, `model`, `reasoningEffort`, `parentId`, `name`, `task`, `title?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 缺少合适可复用子代理时，由 Codex 直接新建可续接子代理并派任务 |
+| `dsh_create_agent` | `provider`, `model`, `reasoningEffort`, `parentId`, `name`, `task`, `title?`, `writeScope?`, `backupDir?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 缺少合适可复用子代理时，由 Codex 直接新建可续接子代理并派任务 |
 | `dsh_stop_agent` | `sessionId`, `requestId` | 仅停止匹配的 Codex 在途请求；之后仍需等待最终回执 |
 
 ### 默认委派与旧事项兼容
 
-- **分工与边界。** 获用户授权后，DSH 优先承担具体的实现、修复、测试、文档和独立审查，后续工作同样；Codex 负责规划、分派、控制范围、集成、复核和验收。派发须附简洁任务简报、文件边界和验收标准，避免重复；互不依赖、无文件冲突的任务可并行，有依赖或共享文件的任务串行。数据在本地处理并脱敏，只提供最小必要样例，不粘贴凭据或无关私有数据。
-- **项目路由。** 每个项目按实际绝对工作目录核实：先调用 `dsh_list_sessions`，再把候选主会话 ID 作为 `parentId` 调用 `dsh_list_agents`，核对归属、子代理和并发余量。跨 Codex 对话复用同一主会话；小任务直接调用 `dsh_send_task` 交给主会话。主会话忙时等待原请求，不得重复新建；只有主会话缺失、已归档或已被手动接管，才调用 `dsh_create_test_session` 新建并在本次调用携带首份任务。子代理由 Codex 用 `dsh_list_agents`、`dsh_create_agent`、`dsh_send_task` 独立调度和复用。
+- **分工与边界。** 获用户授权后，授权范围内所有 DSH 能做的实现、修复、测试、文档和独立审查（含后续工作）必须委派。Codex 负责规划、派发接口、备份授权、协调、集成、本机必要操作和独立验收；不得以禁止 PowerShell 为由接管可拆分的编码。先列清可委派分工与依赖：独立且无写入冲突的任务同时后台派发，主会话忙时也核对并使用可用子代理，满额分批，有依赖或写冲突才串行。Codex 只做不可委派部分，并在交付中交代自做原因。派发须附简洁简报、文件边界和验收标准；数据在本地处理并脱敏，只提供最小必要样例，不粘贴凭据或无关私有数据。对正在接收 Codex 任务的主会话和子 Agent，`lib/monitor.js` 在工具执行前拦截二次转派、向其他代理发消息及等待其他代理的派发类工具。普通未委派会话和仅被监听的会话不受此限制。
+- **项目路由。** 每个项目按实际绝对工作目录核实：先调用 `dsh_list_sessions`，再把候选主会话 ID 作为 `parentId` 调用 `dsh_list_agents`，核对归属、子代理和并发余量。跨 Codex 对话复用同一主会话；小任务直接调用 `dsh_send_task` 交给主会话。主会话忙时仅同一任务等待原请求；其他独立无冲突任务必须并行使用可用子代理，满额分批，不得重复新建；只有主会话缺失、已归档或已被手动接管，才调用 `dsh_create_test_session` 新建并在本次调用携带首份任务。子代理由 Codex 用 `dsh_list_agents`、`dsh_create_agent`、`dsh_send_task` 独立调度和复用。需要并行时先检查可用子代理；主会话忙仍可使用空闲子代理，名额已满则分批。
 - **服务端校验。** 新版 MCP 服务要求 DSH 插件报告 `projectMain` 能力。创建时按实际目录核对已有项目主会话；复用和创建均根据当前回合归属证据、归档及手动接管状态判定，不依据标题。`dsh_send_task` 复用非项目主会话、已归档或已被手动接管的会话会返回 `rejected`；`dsh_create_test_session` 发现已有可核实的项目主会话时返回 `rejected` 和现有 `sessionId`，不再创建或派发；同目录并发创建也会被拒绝。仅当用户明确要求在同一目录另开主会话时，才可传 `newMainRequested: true`。忙碌、超时或重试均不适用。
 - **模型规则不变。** 每个新对话首次派发前先调用 `dsh_list_models`；用户未指定模型时先询问，同一对话沿用其选择，不得用默认值自行替代。Codex 按任务复杂度选择模型支持的 `reasoningEffort`。每次派发（含主会话、子代理和新建会话）都显式传入 `provider`、`model`、`reasoningEffort`，再核对回执的 `expected`、`actual`、`verified`。
 - **旧事项只做兼容。** Codex 调用 `dsh_delegate` 派发新任务会被拒绝；Codex 仍可用 `dsh_topics`、`dsh_trial_status`、`dsh_trial_review` 查询、核对和审阅历史，其他客户端可继续旧流程。旧事项使用独立的 headless profile 与账本，不会自动挂接新的主会话、子代理或调度记录，也不自动迁移，历史记录保留。
+- **派发记录与验收。** `dsh_resume` 返回的 `delegation` 按项目汇总：`pending` 为本项目仍在途的 Codex 请求数；`finished` 为保留的已结束请求数；`children` 为其中已结束的子请求数；`parallel` 为派发时同项目另有在途 Codex 请求的已结束记录条数，仅说明插件当时观察到重叠，不能证明真实同时运行。`records` 为最近已结束记录，全局最多保留 100 条，含 `requestId`、`sessionId`、子请求的 `parentId`、`status`、`parallel`、`writeScope`；按 `requestId` 去重，只计 `dsh-agent-codex-` 前缀。`dsh_ack_event` 仅停止等待，不删除已结束记录，重启后仍保留；确认、查询、监听和拒绝不计入派发记录，不保存任务正文。插件只能观察经过自身的派发，无法拦截 Codex 外部编辑。交付须按请求 ID 核对真实分工、并行或串行原因及自做原因；验收未通过的退回原 Agent 修复，不重复派发已受理的任务。
 - **新连接生效。** 工具清单、工具说明及初始化规则随新的 stdio 连接生效。保存配置或热加载 DSH 插件不会刷新旧 MCP 连接；Codex 需重启或重新连接 `dsh_agent` MCP 服务，重新完成 `initialize` 并读取 `tools/list`（当前为 23 个工具）。
 
 ### 普通会话的只读调研、命名和历史

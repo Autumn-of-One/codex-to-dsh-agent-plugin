@@ -335,8 +335,9 @@ export async function startAgentBridge(ctx, config = {}) {
           const error = snapshot.errors[w.sessionId];
           if (error) issues.push({sessionId:w.sessionId,error});
         }
+        const delegation = watcher.delegation(cwd);
         return sendJson(response,200,{ok:true,instructions,root:cwd,partial:issues.length>0,issues,mainIds:ids,agents,
-          watches:watches.map(w=>activity(w,agents,events)),events,usage:sumUsage(agents.map(a=>a.usage))});
+          watches:watches.map(w=>activity(w,agents,events)),events,usage:sumUsage(agents.map(a=>a.usage)),delegation});
       }
       if (request.url === '/health') {
         await Promise.all(Object.keys(watcher.snapshot().errors).map(id=>watcher.refresh(id)));

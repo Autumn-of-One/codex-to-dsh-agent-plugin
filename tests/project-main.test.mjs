@@ -393,6 +393,7 @@ test('concurrent writes serialize, resume is project scoped, terminal events rel
   assert.equal(before.partial,false);
   assert.equal(before.watches.length,2);
   assert.equal(before.watches[0].backupDir,backupDir);
+  assert.equal(before.delegation.pending,2);
   assert.equal((await f.post('/health',{})).body.pending,2);
   const s=f.session(winner.sessionId);
   s.events.push({seq:++s.seq,type:'request/header',data:{header:{config:choice}}},
@@ -403,6 +404,9 @@ test('concurrent writes serialize, resume is project scoped, terminal events rel
   assert.equal(after.watches.length,1);
   assert.equal(after.usage.totalTokens,20);
   assert.equal(after.events[0].requestId,winner.requestId);
+  assert.equal(after.delegation.pending,1);
+  assert.equal(after.delegation.finished,1);
+  assert.equal(after.delegation.records[0].requestId,winner.requestId);
   assert.equal((await resume(f.cwd)).events.length,1);
   assert.equal((await send(loser,['lib/file.js'])).body.ok,true);
   assert.equal(f.calls.prompt.length,3);

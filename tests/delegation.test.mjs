@@ -168,6 +168,12 @@ test('fresh Codex connection gets duties even with first-line truncation or offl
     assert.match(tool.description,/dsh_resume/);
     assert.equal(tool.inputSchema.properties.writeScope.type,'array');
   }
+  const guidance=instructions.replace(/\n/g,' ');
+  assert.match(guidance,/必须委派/);
+  assert.match(guidance,/独立[^。]*同时[^。]*派发/);
+  assert.match(guidance,/按请求 ID 核对/);
+  assert.ok(guidance.includes('delegation'));
+  for(const name of ['dsh_send_task','dsh_create_agent','dsh_create_test_session']) assert.match(tools.find(t=>t.name===name).description,/background/);
   assert.equal(resultFor(results,3).isError,true);
   assert.ok(resultFor(results,3).content[0].text.includes(instructions));
 });
