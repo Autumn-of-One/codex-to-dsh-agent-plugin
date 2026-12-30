@@ -308,10 +308,13 @@ export async function startAgentBridge(ctx, config = {}) {
       }
       if (request.url === '/models/list') return sendJson(response, 200, {...await catalog(getService(ctx, 'llm')),instructions});
       if (request.url === '/sessions/config' || request.url === '/sessions/config/set') {
-        const config = request.url.endsWith('/set') ? await validateChoice(getService(ctx, 'llm'), body) : null;
+        if (request.url === '/sessions/config') {
+          return sendJson(response, 200, await readSessionConfigOrChildHistory(ctx, body.sessionId));
+        }
+        const config = await validateChoice(getService(ctx, 'llm'), body);
         const agent = await sessionAgent(getService(ctx, 'sessionController'), body.sessionId);
-        if (config && watcher.pendingTask(body.sessionId)) throw Error('已有任务正在执行');
-        const selected = config ? configure(agent, config) : actual(agent.model.current());
+        if (watcher.pendingTask(body.sessionId)) throw Error('已有任务正在执行');
+        const selected = configure(agent, config);
         return sendJson(response, 200, { ok: true, sessionId: agent.id, selected,
           lastRequest: actual(agent.session.requestHeader()?.config) });
       }
@@ -348,7 +351,7 @@ export async function startAgentBridge(ctx, config = {}) {
         const checks = {bridge:true,monitor:!Object.keys(errors).length,scopedReads:watcher.canScope};
         try { checks.sessions = Array.isArray((await getService(ctx,'sessionController').list({},AbortSignal.timeout(5000))).items); } catch { checks.sessions=false; }
         try { checks.models = (await catalog(getService(ctx,'llm'))).models.length>0; } catch { checks.models=false; }
-        return sendJson(response,200,{ok:Object.values(checks).every(Boolean),checks,version:'0.2.0',
+        return sendJson(response,200,{ok:Object.values(checks).every(Boolean),checks,version:'0.3.0',
           pending:watches.filter(w=>w.requestId).length,waiting:events.filter(e=>e.status.startsWith('waiting_')).length,
           unacknowledged:events.filter(e=>e.lastSeq!=null).length,readErrors:Object.keys(errors).length});
       }
@@ -435,4 +438,27 @@ export function apply(ctx, config = {}) {
   const ready = startAgentBridge(ctx, config).then((bridge) => { active = bridge; return bridge; });
   ctx.effect?.(() => () => { if (active) void active.close().catch((error) => ctx.logger?.warn?.(`[dsh-agent-plugin] shutdown failed: ${error.message}`)); }, 'dsh-agent-plugin:lifecycle');
   return { ready };
+}
+
+export async function readSessionConfigOrChildHistory(ctx, sessionId) {
+  let agent;
+  try { agent = await sessionAgent(getService(ctx, 'sessionController'), sessionId); }
+  catch (error) {
+    let record;
+    try {
+      const query = ctx.get('sessionQuery');
+      if (typeof query?.observeSession !== 'function') throw error;
+      try {
+        record = await query.observeSession(sessionId, { projectionMode:'all', signal:AbortSignal.timeout(5000) });
+      } catch { throw error; }
+      const parentId = record?.header?.parentSession;
+      if (!parentId) throw error;
+      const events = (Array.isArray(record.events) ? record.events : []).slice(record.inheritedEventCount ?? 0);
+      const last = events.findLast(event => event?.type === 'request/header');
+      return { ok:true, sessionId, parentId, selected:null,
+        lastRequest:actual(last?.data?.header?.config) ?? null, source:'child-history' };
+    } finally { record?.[Symbol.dispose]?.(); }
+  }
+  return { ok:true, sessionId:agent.id, selected:actual(agent.model.current()),
+    lastRequest:actual(agent.session.requestHeader()?.config) };
 }

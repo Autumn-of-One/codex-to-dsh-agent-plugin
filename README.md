@@ -31,11 +31,12 @@ flowchart TD
   面板打开后，活跃时约每秒刷新，空闲时约每 3 秒刷新。动画由观测到的状态变化触发。若任务在两次刷新之间开始并结束，可能只看到最终状态。
 - **继续工作**　复用项目主会话的上下文。普通手动会话可按授权监听，不能直接接管派发。
 - **项目路由**　同一项目复用已核验的 DSH 主会话，缺失时由 Codex 随首份任务创建。Codex 可直接给主会话和最多三个并发子代理分派任务。旧事项工具只供兼容。
-- **实时监听**　DSH 通过原生事件通知回合结束，无需定时轮询结果；Codex 在途任务另每 30 秒巡检并生成监管信号。
+- **实时监听**　DSH 通过原生事件通知回合结束，无需定时轮询结果；Codex 在途任务另每 30 秒巡检并生成监管信号。`dsh_wait_any` 超时后以原请求续等；已送达但 `unverified` 的回执保留供核查，不重复派发。
 - **中途决策**　Codex 可以回答 DSH 的原生提问，处理单次操作授权。
 - **多轮协作**　Codex 对照验收条件复核结果，把具体问题交回 DSH 修正。
-- **长时间等待**　单次最长等待 12 小时，提前收到结果就能继续。
+- **长时间等待**　单次最长等待 12 小时，提前收到结果就能继续。0.3.0 的 `dsh_wait_any` 可一次等待至多 100 个请求。
 - **断线恢复**　本机保存监听记录和未确认的最终结果，重连后可以查询。
+- **并行批量与状态**　`dsh_dispatch_batch({tasks})` 自动并行后台派发，逐项返回结果；`dsh_status` 可查历史、记录与指标，默认简短，详见技术文档。
 - **旧事项兼容**　保留旧版长期事项账本与工具。Codex 不用 `dsh_delegate` 派发新任务，仍可查询审阅历史；其他客户端可继续旧事项流程。旧事项不会自动挂接到新主会话或子代理。
 
 ## 安装
@@ -80,7 +81,7 @@ flowchart TD
 
 **能指定模型和工作模式吗？**
 
-每次新对话第一次派发前，Codex 先列出可用模型。模型以用户本次明确选择优先，同一对话沿用用户已选；只有 `dsh_resume` 的 `team.model` 来自用户明确选择，且项目目录与实时团队核实一致时，新对话才可沿用，否则必须询问。模型不可用时重新询问，禁止自行默认或替换。思考等级由 Codex 按任务分配，简单查询用低档，常规开发用中档，复杂调试和架构任务用高档，以所选模型支持的等级为准。宿主发出的 `purpose:'compaction'` 压缩流在与预期完全相同的非空 `provider`、`model` 下可不带 `reasoningEffort`；普通流及终态仍核对模型和思考等级。工作模式仍由 DSH 控制。运行中的会话可监听，等待结束后再派发新任务。
+每次新对话第一次派发前，Codex 先列出可用模型。模型以用户本次明确选择优先，同一对话沿用用户已选；只有 `team.inheritableModel` 有明确用户选择证据（`modelSource: 'user'`；`inherited` 为沿用，继承不会改写选择），且项目目录与实时团队核实一致时，新对话才可沿用；旧 `team.model` 只是执行模型记录。否则必须询问。模型不可用时重新询问，禁止自行默认或替换。思考等级由 Codex 按任务分配，简单查询用低档，常规开发用中档，复杂调试和架构任务用高档，以所选模型支持的等级为准。宿主发出的 `purpose:'compaction'` 压缩流在与预期完全相同的非空 `provider`、`model` 下可不带 `reasoningEffort`；普通流及终态仍核对模型和思考等级。工作模式仍由 DSH 控制。运行中的会话可监听，等待结束后再派发新任务。
 
 **关掉 Codex 后还能自动继续吗？**
 
@@ -98,7 +99,7 @@ Codex 回合结束后，插件无法主动唤醒它。重新连接后，可以�
 
 **更新**　把下面这段话发给 Codex。
 
-> 请更新 codex-to-dsh-agent-plugin。先检查本地改动并备份配置，按 TECHNICAL.md 更新和测试。等 DSH 空闲后再重启，重建 Codex 到 dsh_agent 的新 stdio 连接，确认 24 个工具并验证连接。
+> 请更新 codex-to-dsh-agent-plugin。先检查本地改动并备份配置，按 TECHNICAL.md 更新和测试。等 DSH 空闲后再重启，重建 Codex 到 dsh_agent 的新 stdio 连接，确认 27 个工具并验证连接。
 
 **卸载**　如果暂时不用插件，可以保留源码和记录。
 
@@ -109,7 +110,7 @@ Codex 回合结束后，插件无法主动唤醒它。重新连接后，可以�
 用户要求 DSH Agent 协助时，Codex 先用 `dsh_resume` 传入绝对项目目录 `root`，按返回的 `instructions` 工作。MCP 初始化首行说明 Codex 的职责。模型与会话查询也返回[同一份规则](./lib/instructions.js)。旧连接可读规则，使用新增工具仍需新建 MCP 连接。
 
 - 接管先按当前项目现场恢复：用原请求 ID 继续等待，用 `dsh_get_events` 领取详情，独立核验后确认最终回执。遇到 partial、unknown 或 unverified 先检查，切勿重复发送。`dsh_health` 统计全局连接、监听及回执，`dsh_resume` 只看当前项目并更新接管档案。
-- `dsh_resume` 的 `team` 是跨对话项目接管档案，按本次 `mainIds`、`agents` 重建实时成员，`watches` 仅补充在途任务和监管状态，不会新增成员；保留模型、职责、历史成员及 `replaces` 替代关系，并记录 `takenOverAt`。历史成员不会仅因在档案中而恢复为实时。`team.model` 只有在用户明确选择且项目目录、实时团队核实一致时才可沿用于新对话，否则重新询问；档案不是模型授权。
+- `dsh_resume` 的 `team` 是跨对话项目接管档案，按本次 `mainIds`、`agents` 重建实时成员，`watches` 仅补充在途任务和监管状态，不会新增成员；保留模型、职责、历史成员及 `replaces` 替代关系，并记录 `takenOverAt`。历史成员不会仅因在档案中而恢复为实时。`team.model` 保留为最新执行模型记录；可沿用的明确用户选择证据单独放在 `team.modelChoice` 和 `team.inheritableModel`（来源 `user`/`inherited`），且须项目目录、实时团队核实一致，否则重新询问；档案不是模型授权。
 - `dsh_resume` 的 `delegation` 只汇总本插件观察到的项目 Codex 派发：`pending` 是在途请求数，`finished` 是保留的已结束记录数，`children` 是其中已结束的子请求数，`parallel` 是派发时同项目另有在途 Codex 请求的已结束记录数，不是真实同时运行的证明。`records` 是最近已结束记录（全局最多 100 条），含 `requestId`、`sessionId`、子请求的 `parentId`、`status`、`parallel` 和 `writeScope`；按请求去重，只计 `dsh-agent-codex-` 前缀。`dsh_ack_event` 只停止等待且不删除已结束记录，重启后仍保留；查询、监听和拒绝不计入，不存任务正文。只能观察经过插件的派发，无法拦截 Codex 外部编辑。
 - 三个派发入口支持 `writeScope`。文件示例为 `["index.js","lib/**"]`。默认 `["**"]` 独占项目写入，`[]` 声明只读。工具级只读须传 `readOnlyRoot`。声明只做调度检查，无法限制外部编辑器或越界写入。请求结束即释放，超时保留。Codex 自己写文件前也要核对占用。MCP 为三个派发入口强制注入同进程稳定的 `schedulerId`（优先 `CODEX_THREAD_ID`，否则进程内随机 UUID）：同项目已有其他非空 `schedulerId` 的在途任务时，新的写入派发会被拒绝；`writeScope: []` 的只读派发不触发此检查。相同 `schedulerId` 仍按 `writeScope` 校验；缺少 `schedulerId` 的旧任务沿用原范围检查。
 - 派发可带最长 200 字的简短 `duty`，用于团队档案与监管；未传时新建子代理取 `name`。`replaces` 仅可在 `dsh_create_agent` 新建时指定同项目、归属可核实的旧子代理 ID；只记录替代关系，不唤醒旧代理、不自动创建替身，续接旧子代理时不能传。
@@ -121,10 +122,12 @@ Codex 回合结束后，插件无法主动唤醒它。重新连接后，可以�
 
 ## 桌面独立调度流程
 
-1. **先确认模型并划分工作。** 每个新对话首次派发前先调用 `dsh_list_models`；模型以用户本次明确选择优先，同一对话沿用用户已选；`dsh_resume` 的 `team.model` 仅在用户明确选择且项目目录与实时团队核实一致时可沿用，否则必须询问。Codex 按任务分配模型支持的 `reasoningEffort`，每次派发都显式传 `provider`、`model` 和 `reasoningEffort`。先列出可委派的分工和依赖：独立无冲突的工作同时后台派发，主会话忙时也检查并使用可用子代理，满额分批，有依赖或写冲突才串行。新增工具、工具说明和初始化时返回的委派规则须由 Codex 新建 stdio 连接并完成 `initialize` 才生效；仅保存配置或热加载 DSH 插件不会刷新旧连接。
+1. **先确认模型并划分工作。** 每个新对话首次派发前先调用 `dsh_list_models`；模型以用户本次明确选择优先，同一对话沿用用户已选；`dsh_resume` 的 `team.inheritableModel` 仅在用户明确选择且项目目录与实时团队核实一致时可沿用，否则必须询问。Codex 按任务分配模型支持的 `reasoningEffort`，每次派发都显式传 `provider`、`model` 和 `reasoningEffort`。先列出可委派的分工和依赖：独立无冲突的工作同时后台派发，主会话忙时也检查并使用可用子代理，满额分批，有依赖或写冲突才串行。新增工具、工具说明和初始化时返回的委派规则须由 Codex 新建 stdio 连接并完成 `initialize` 才生效；仅保存配置或热加载 DSH 插件不会刷新旧连接。
 2. **按项目核实并复用主会话。** 用 `dsh_list_sessions` 按会话实际 `cwd` 的绝对路径核对项目与运行状态，再以候选会话 ID 为 `parentId` 调 `dsh_list_agents` 核对归属、子代理和容量。跨 Codex 对话复用同一项目的主会话，小任务直接调用 `dsh_send_task` 交给主会话。主会话忙时仅同一任务等待原请求；其他独立无冲突任务必须并行使用可用子代理，满额分批，不得新建重复主会话；只有主会话缺失、已归档或已被手动接管，才调用 `dsh_create_test_session` 新建，并将首份任务放在该调用的 `task` 中，不要再单独派发一次。仅当用户明确要求在同一目录另开主会话时，才可传 `newMainRequested: true`。忙碌、超时或重试均不适用。
 3. **子代理由 Codex 独立调度。** 需要分工时，用 `dsh_list_agents` 检查已有执行者和容量，优先用 `dsh_send_task` 唤醒合适的休眠子代理；缺少所需职责时再用 `dsh_create_agent` 创建。新建传 `parentId`、唯一英文 `name`、可选显示名 `title`、`task`、简短 `duty` 及模型参数；续接传 `parentId`、原有子会话的 `sessionId`、任务及模型参数。派发时可带 `duty`，用于团队档案与监管。仅确认原团队不可恢复时才新建替代并传 `replaces`（旧子 ID）；它只记录关联，不唤醒旧代理，不自动创建替身。能并行的任务用 `background: true` 同时派发，先移交全部再分别等待；互不依赖且写入范围不重叠才并行，有依赖或文件冲突的串行。容量满时等待空位，不能重复派发已受理的任务。
 4. **分别等待、核对和验收。** 对每个已受理请求用 `dsh_wait_event` 分别等待并保留原 `requestId`；收到最终文本和模型回执后，由 Codex 检查改动、完成集成并按验收标准核对。未通过验收的退回原 Agent 修复，需要时让 DSH 补测，避免重复劳动。可用 `dsh_get_events` 恢复未确认结果；`status: 'supervision'` 按 `eventId` 调用 `dsh_review_progress`，不要用 `dsh_ack_event` 清除。最终回执独立核验后才用 `dsh_ack_event` 确认。停止任务前先复核，必要时用 `dsh_stop_agent` 提供当前 `sessionId`、`requestId`，等待终态并确认容量释放；不要盲目重发或自动停止。交付简报列出文件、要点、测试和遗留项，并按请求 ID 核对真实分工、并行或串行原因及自做原因。
+
+0.3.0 可一次用 `dsh_dispatch_batch` 并行派发多路（仍须满足独立无冲突，返工重试先看 `results`/`retrySafe`/`unknown`），再用 `dsh_wait_any` 等待最早完成的任一请求（至多 100 个）。任一等待超时后用原 `requestIds` 续等；已送达但 `unverified` 保留结果供核查，不能重复派发。`dsh_status({root})` 默认简短，传 `detail: true` 查 `records`、监管历史和 `metrics`；耗时等待与执行会重叠。`dsh_ack_event` 可选 `quality: {outcome: 'accepted' | 'rework' | 'takeover', reason?, attempt?}`，指标只统计已反馈的结果。
 
 新建子代理结果直接交给插件。续接时仅移出与本次请求匹配的父会话完成通知。回执 `notification` 取值为 `caller`、`suppressed` 或 `unconfirmed`。最后一种表示无法确认通知隔离，应检查主会话。人工插话、主动通信、运行中强制重载及宿主版本变化都可能影响隔离。
 
@@ -132,6 +135,7 @@ Codex 回合结束后，插件无法主动唤醒它。重新连接后，可以�
 
 ## 更多文档
 
-- [开发交接](./HANDOFF.md) · 内嵌监控面板、验收结果与下一步
+- [0.3.0 交接说明](./HANDOFF-0.3.0.md) · 调度、模型核验与实测结果
+- [历史开发交接](./HANDOFF.md) · 内嵌监控面板、验收结果与下一步
 - [安装指南](./INSTALL.md) · 环境检查、两端配置与连接验证
 - [技术文档](./TECHNICAL.md) · MCP 工具、事件处理、配置与排障
