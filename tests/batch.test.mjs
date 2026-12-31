@@ -35,7 +35,7 @@ test('MCP schemas expose batch, wait-any, status, modelSource and quality option
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr);
     const replies = parseReplies(child);
-    assert.equal(replies.get(1).result.serverInfo.version, '0.3.0');
+    assert.equal(replies.get(1).result.serverInfo.version, '0.4.0');
     const tools = new Map(replies.get(2).result.tools.map(entry => [entry.name, entry]));
     assert.equal(tools.size, 27);
     for (const name of ['dsh_dispatch_batch', 'dsh_wait_any', 'dsh_status', 'dsh_send_task', 'dsh_ack_event']) assert.ok(tools.has(name), name);
@@ -58,7 +58,7 @@ test('MCP schemas expose batch, wait-any, status, modelSource and quality option
     assert.equal(quality.type, 'object');
     assert.equal(quality.additionalProperties, false);
     assert.deepEqual(quality.required, ['outcome']);
-    assert.deepEqual(quality.properties.outcome.enum, ['accepted', 'rework', 'takeover']);
+    assert.deepEqual(quality.properties.outcome.enum, ['accepted', 'rework', 'takeover', 'assisted', 'superseded', 'cancelled']);
     assert.equal(quality.properties.reason.type, 'string');
     assert.equal(quality.properties.attempt.type, 'integer');
     assert.equal(quality.properties.attempt.minimum, 1);

@@ -31,12 +31,13 @@ flowchart TD
   面板打开后，活跃时约每秒刷新，空闲时约每 3 秒刷新。动画由观测到的状态变化触发。若任务在两次刷新之间开始并结束，可能只看到最终状态。
 - **继续工作**　复用项目主会话的上下文。普通手动会话可按授权监听，不能直接接管派发。
 - **项目路由**　同一项目复用已核验的 DSH 主会话，缺失时由 Codex 随首份任务创建。Codex 可直接给主会话和最多三个并发子代理分派任务。旧事项工具只供兼容。
-- **实时监听**　DSH 通过原生事件通知回合结束，无需定时轮询结果；Codex 在途任务另每 30 秒巡检并生成监管信号。`dsh_wait_any` 超时后以原请求续等；已送达但 `unverified` 的回执保留供核查，不重复派发。
+- **实时监听**　DSH 通过原生事件通知回合结束，无需定时轮询结果；Codex 在途任务另每 30 秒巡检并生成监管信号。`dsh_wait_any` 未传超时默认 120 秒，正常按 60–180 秒短等待后以原请求续等；已送达但 `unverified` 的回执保留供核查，不重复派发。
 - **中途决策**　Codex 可以回答 DSH 的原生提问，处理单次操作授权。
 - **多轮协作**　Codex 对照验收条件复核结果，把具体问题交回 DSH 修正。
-- **长时间等待**　单次最长等待 12 小时，提前收到结果就能继续。0.3.0 的 `dsh_wait_any` 可一次等待至多 100 个请求。
+- **长时间等待**　单次最长等待 12 小时，提前收到结果就能继续。`dsh_wait_any` 可一次等待至多 100 个请求，未传 `timeoutSec` 默认 120 秒；无结果时建议以 60–180 秒续等，不重发。
 - **断线恢复**　本机保存监听记录和未确认的最终结果，重连后可以查询。
-- **并行批量与状态**　`dsh_dispatch_batch({tasks})` 自动并行后台派发，逐项返回结果；`dsh_status` 可查历史、记录与指标，默认简短，详见技术文档。
+- **并行批量与增量状态**　`dsh_dispatch_batch({tasks})` 自动并行后台派发，逐项返回结果。`dsh_status({root,requestIds?,since?,includeHistory?,detail?})` 默认精简：传上次 `cursor` 与同一查询可查改变行、`removed` 或 `unchanged`；旧调度者终态只计 `historicalEvents`，`includeHistory` 或点名 ID 可查，`detail: true` 仅用于复盘。
+- **受控纠偏与质量反馈**　`dsh_review_progress` 的 `correct` 可带不超过 2000 字符的 `instruction`，经原生下一步注入并保留原授权，状态为 `queued`/`received`/`expired`；不带时仅记录。`dsh_ack_event` 的 `quality` 新增 `assisted`、`superseded`、`cancelled`，指标按任务类型及等级交叉汇总。
 - **旧事项兼容**　保留旧版长期事项账本与工具。Codex 不用 `dsh_delegate` 派发新任务，仍可查询审阅历史；其他客户端可继续旧事项流程。旧事项不会自动挂接到新主会话或子代理。
 
 ## 安装
@@ -99,7 +100,7 @@ Codex 回合结束后，插件无法主动唤醒它。重新连接后，可以�
 
 **更新**　把下面这段话发给 Codex。
 
-> 请更新 codex-to-dsh-agent-plugin。先检查本地改动并备份配置，按 TECHNICAL.md 更新和测试。等 DSH 空闲后再重启，重建 Codex 到 dsh_agent 的新 stdio 连接，确认 27 个工具并验证连接。
+> 请更新 codex-to-dsh-agent-plugin。先检查本地改动并备份配置，按 TECHNICAL.md 更新和测试。等 DSH 空闲后再重启，重建 Codex 到 dsh_agent 的新 stdio 连接，确认 0.4.0 的 27 个工具并验证连接。
 
 **卸载**　如果暂时不用插件，可以保留源码和记录。
 
@@ -117,8 +118,8 @@ Codex 回合结束后，插件无法主动唤醒它。重新连接后，可以�
 - Codex 按工作区规则为同一任务指定共用 `backupDir`，格式为工作区下 `.backup/YYYYMMDD-HHmmss` 的绝对路径。由执行者完成备份，Codex 核验首次备份、实际差异和测试。重要节点维护 HANDOFF.md。
 - 查询时 `watches` 的最近活动仍提示 5 分钟检查、10 分钟疑似停滞；等待授权和提问单列。上下文达到 70%、85%、95% 时分级提醒。用量汇总来自可见会话的助手消息，排除继承历史，缺失字段不估算，不代表账单。
 - Codex 在途任务每 30 秒巡检，并结合 `session/event` 更新监管。无进展达到 5、10、15 分钟依次检查、警示、介入；累计运行达到 15、30、60 分钟依次检查、警示、介入。相同工具参数 5 次、相同错误 3 次、同一文件读取 5 次或连续 30 步无进展也触发检查。等待授权或提问时暂停计时。
-- 监管以 `status: 'supervision'` 事件返回，不是最终回执。用 `eventId` 核实进展、文件和阻断后调用 `dsh_review_progress`：`progress` 确认已核实的里程碑，`correct` 记录纠偏并重新观察，`continue` 批准继续。审阅只处理当前信号，同一 `eventId` 不能重复，`dsh_ack_event` 不会清除监管事件；等待事件排在未确认监管提示之前。
-- 告警或超时都不得盲目重发。必要且确认可安全停止时，才用 `dsh_stop_agent`（当前 `sessionId`、`requestId`）停止原任务并等待终态、确认容量释放；之后让原代理缩小范围并将 `reasoningEffort` 降低一级续派，仍停滞才调度重排（reschedule）。无自动重试、自动停止或清理。
+- 监管以 `status: 'supervision'` 事件返回，不是最终回执。用 `eventId` 核实进展、文件和阻断后调用 `dsh_review_progress`：`progress` 确认已核实的里程碑，`correct` 记录纠偏并重新观察，`continue` 批准继续。`correct` 可带 `instruction`（最多 2000 字符，仅 `correct` 可用），经原生下一步注入并保留原授权，状态为 `queued`、`received` 或 `expired`；不带 `instruction` 时只记录纠偏。审阅只处理当前信号，同一 `eventId` 不能重复，禁止用 `dsh_ack_event` 确认或清除监管事件；等待事件排在未确认监管提示之前。
+- 告警、超时或失败都不得盲目重发。失败时先人工核对现场，确有必要且确认可安全停止时，才用 `dsh_stop_agent`（当前 `sessionId`、`requestId`）停止原任务并等待终态、确认容量释放；之后让原代理缩小范围并将 `reasoningEffort` 降低一级续派，仍停滞才调度重排（reschedule）。若停止返回 `already_completed`，表示原请求在停止前已自然结束，应保留原请求并核对终态结果，不能视为重发许可。无自动重试、自动停止或清理。
 
 ## 桌面独立调度流程
 
@@ -127,7 +128,7 @@ Codex 回合结束后，插件无法主动唤醒它。重新连接后，可以�
 3. **子代理由 Codex 独立调度。** 需要分工时，用 `dsh_list_agents` 检查已有执行者和容量，优先用 `dsh_send_task` 唤醒合适的休眠子代理；缺少所需职责时再用 `dsh_create_agent` 创建。新建传 `parentId`、唯一英文 `name`、可选显示名 `title`、`task`、简短 `duty` 及模型参数；续接传 `parentId`、原有子会话的 `sessionId`、任务及模型参数。派发时可带 `duty`，用于团队档案与监管。仅确认原团队不可恢复时才新建替代并传 `replaces`（旧子 ID）；它只记录关联，不唤醒旧代理，不自动创建替身。能并行的任务用 `background: true` 同时派发，先移交全部再分别等待；互不依赖且写入范围不重叠才并行，有依赖或文件冲突的串行。容量满时等待空位，不能重复派发已受理的任务。
 4. **分别等待、核对和验收。** 对每个已受理请求用 `dsh_wait_event` 分别等待并保留原 `requestId`；收到最终文本和模型回执后，由 Codex 检查改动、完成集成并按验收标准核对。未通过验收的退回原 Agent 修复，需要时让 DSH 补测，避免重复劳动。可用 `dsh_get_events` 恢复未确认结果；`status: 'supervision'` 按 `eventId` 调用 `dsh_review_progress`，不要用 `dsh_ack_event` 清除。最终回执独立核验后才用 `dsh_ack_event` 确认。停止任务前先复核，必要时用 `dsh_stop_agent` 提供当前 `sessionId`、`requestId`，等待终态并确认容量释放；不要盲目重发或自动停止。交付简报列出文件、要点、测试和遗留项，并按请求 ID 核对真实分工、并行或串行原因及自做原因。
 
-0.3.0 可一次用 `dsh_dispatch_batch` 并行派发多路（仍须满足独立无冲突，返工重试先看 `results`/`retrySafe`/`unknown`），再用 `dsh_wait_any` 等待最早完成的任一请求（至多 100 个）。任一等待超时后用原 `requestIds` 续等；已送达但 `unverified` 保留结果供核查，不能重复派发。`dsh_status({root})` 默认简短，传 `detail: true` 查 `records`、监管历史和 `metrics`；耗时等待与执行会重叠。`dsh_ack_event` 可选 `quality: {outcome: 'accepted' | 'rework' | 'takeover', reason?, attempt?}`，指标只统计已反馈的结果。
+0.3.0 引入 `dsh_dispatch_batch` 并行派发（仍须独立无冲突，返工重试先看 `results`/`retrySafe`/`unknown`）与 `dsh_wait_any` 任一等待（至多 100 个）。0.4.0 起，`dsh_wait_any` 未传 `timeoutSec` 默认 120 秒，正常按 60–180 秒短等待，超时后用原 `requestIds` 续等且不重发；已送达但 `unverified` 的回执保留供核查。`dsh_status({root,requestIds?,since?,includeHistory?,detail?})` 默认精简：传上次响应的 `cursor` 作 `since`，以同一查询取增量，返回改变的数组行及 `removed`，无变更返回 `unchanged: true`；最多保留 128 个快照。旧调度者的已结束结果只计入 `historicalEvents`，传 `includeHistory` 或点名 `requestIds` 可查；`detail: true` 仅用于明确的历史或质量复盘。`dsh_review_progress` 的 `correct` 可带 `instruction`（最多 2000 字符），经原生下一步注入并保留原授权，状态为 `queued`/`received`/`expired`；不带时仅记录纠偏。禁止用 `dsh_ack_event` 确认监管事件；已结束的停止请求返回 `already_completed`。`dsh_ack_event` 的 `quality.outcome` 支持 `accepted`、`rework`、`takeover`、`assisted`（采纳且有补充）、`superseded`（重复或被替代）、`cancelled`（取消）；基础通过率分母为 `accepted+rework+takeover`，按任务类型及等级交叉汇总（如 `byTaskType.write.byEffort`），指标区分只读/写入与首次写入/进度，只统计已反馈的结果。
 
 新建子代理结果直接交给插件。续接时仅移出与本次请求匹配的父会话完成通知。回执 `notification` 取值为 `caller`、`suppressed` 或 `unconfirmed`。最后一种表示无法确认通知隔离，应检查主会话。人工插话、主动通信、运行中强制重载及宿主版本变化都可能影响隔离。
 
@@ -135,6 +136,7 @@ Codex 回合结束后，插件无法主动唤醒它。重新连接后，可以�
 
 ## 更多文档
 
+- [0.4.0 交接说明](./HANDOFF-0.4.0.md) · 增量状态、受控纠偏与质量反馈
 - [0.3.0 交接说明](./HANDOFF-0.3.0.md) · 调度、模型核验与实测结果
 - [历史开发交接](./HANDOFF.md) · 内嵌监控面板、验收结果与下一步
 - [安装指南](./INSTALL.md) · 环境检查、两端配置与连接验证

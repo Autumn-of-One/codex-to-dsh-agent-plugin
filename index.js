@@ -303,6 +303,8 @@ export async function startAgentBridge(ctx, config = {}) {
     try { body = await parseRequestBody(request); }
     catch (error) { return sendJson(response, 400, { ok: false, error: error.message }); }
     try {
+      const schedulerId = request.headers['x-dsh-scheduler'] ? decodeURIComponent(request.headers['x-dsh-scheduler']) : undefined;
+      if (request.url === '/events/status') body.schedulerId = schedulerId;
       if (request.url.startsWith('/events/') || request.url.startsWith('/watches/')) {
         return sendJson(response, 200, await watcher.handle(request.url, body, client.signal));
       }
@@ -334,8 +336,10 @@ export async function startAgentBridge(ctx, config = {}) {
         const requests = new Set(watches.map(w=>w.requestId));
         const snapshot = watcher.snapshot();
         const events = snapshot.events.filter(e=>belongs(e) || e.requestIds?.some(r=>requests.has(r)))
-          .map(({sessionId,requestId,eventId,status,verified,requestIds,backupDir,supervision})=>({sessionId,requestId,eventId,status,verified,requestIds,backupDir,
-            ...(supervision !== undefined && {supervision})}));
+          .map(e=>{const {sessionId,requestId,eventId,status,verified,requestIds,backupDir,supervision}=e;
+            return {sessionId,requestId,eventId,status,verified,requestIds,backupDir,
+            ...(schedulerId && {historical:watcher.historicalEvent(e,schedulerId)}),
+            ...(supervision !== undefined && {supervision})};});
         for (const w of watches) {
           const error = snapshot.errors[w.sessionId];
           if (error) issues.push({sessionId:w.sessionId,error});
@@ -351,7 +355,7 @@ export async function startAgentBridge(ctx, config = {}) {
         const checks = {bridge:true,monitor:!Object.keys(errors).length,scopedReads:watcher.canScope};
         try { checks.sessions = Array.isArray((await getService(ctx,'sessionController').list({},AbortSignal.timeout(5000))).items); } catch { checks.sessions=false; }
         try { checks.models = (await catalog(getService(ctx,'llm'))).models.length>0; } catch { checks.models=false; }
-        return sendJson(response,200,{ok:Object.values(checks).every(Boolean),checks,version:'0.3.0',
+        return sendJson(response,200,{ok:Object.values(checks).every(Boolean),checks,version:'0.4.0',
           pending:watches.filter(w=>w.requestId).length,waiting:events.filter(e=>e.status.startsWith('waiting_')).length,
           unacknowledged:events.filter(e=>e.lastSeq!=null).length,readErrors:Object.keys(errors).length});
       }

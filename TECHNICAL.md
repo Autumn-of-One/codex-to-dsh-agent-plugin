@@ -4,7 +4,7 @@
 
 ## 工具参考
 
-当前 MCP 服务的 `tools/list` 返回 27 个工具（0.3.0）。Codex 的现行委派规则见[默认委派与旧事项兼容](#默认委派与旧事项兼容)；`dsh_delegate` 及相关事项工具只保留旧事项兼容，历史账本说明见 [事项 Agent 兼容说明](./TOPIC-AGENTS.md)。
+当前 MCP 服务的 `tools/list` 返回 27 个工具（0.4.0）。Codex 的现行委派规则见[默认委派与旧事项兼容](#默认委派与旧事项兼容)；`dsh_delegate` 及相关事项工具只保留旧事项兼容，历史账本说明见 [事项 Agent 兼容说明](./TOPIC-AGENTS.md)。
 
 三个名称各有用途。克隆仓库时使用 `codex-to-dsh-agent-plugin`，DSH 通过 `@local/dsh-agent-plugin` 加载插件，Codex 通过 `dsh_agent` 调用 MCP 服务。升级时保留后两个标识即可。
 
@@ -13,7 +13,7 @@
 | MCP 工具 | 参数 | 用途 |
 | --- | --- | --- |
 | `dsh_resume` | `root` | 返回规则、现场、`delegation` 及 `team` 接管档案，并更新该项目的 `team.takenOverAt`；不派发、不确认 |
-| `dsh_status` | `root`, `detail?` | 0.3.0：默认返回简短状态；传 `detail: true` 可查 `records`、监管历史及 `metrics`。耗时统计中等待与执行会重叠 |
+| `dsh_status` | `root`, `requestIds?`, `since?`, `includeHistory?`, `detail?` | 0.4.0：默认精简。`requestIds` 为 1～100 个请求 ID，`since` 传上次响应的 `cursor`，以同一查询取增量；返回改变的数组行及 `removed`，无变更返回 `unchanged: true`，最多保留 128 个快照。旧调度者终态只计 `historicalEvents`，`includeHistory` 或点名 ID 可查；`detail: true` 仅用于明确的历史/质量复盘 |
 | `dsh_health` | 无 | 全局连接、监听及回执计数；不代表本项目分工 |
 | `dsh_list_sessions` | 无 | 返回会话列表与 `running` 状态；按实际绝对 `cwd` 核对项目，先找主会话 |
 | `dsh_read_session` | `sessionId`, `limit?`, `beforeSeq?` | 每页 1～100 条事件，默认 20 条，按序号向前翻页 |
@@ -30,15 +30,15 @@
 | `dsh_create_test_session` | `provider`, `model`, `reasoningEffort`, `cwd`, `task`, `newMainRequested?`, `title?`, `writeScope?`, `backupDir?`, `duty?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 默认仅项目主会话缺失、已归档或已被手动接管时创建并携首份任务；不得另发一次 |
 | `dsh_watch_session` | `sessionId` | 持续监听当前未完成回合和后续回合 |
 | `dsh_wait_event` | `sessionId?`, `requestId?`, `timeoutSec?` | 等待匹配的未确认最终回执或监管事件，建议指定请求或会话 |
-| `dsh_wait_any` | `requestIds`, `timeoutSec?` | 0.3.0：等待任一给定请求，至多 100 个；超时后以原 ID 续等，不重发。已送达但 `unverified` 时保留结果供核查 |
+| `dsh_wait_any` | `requestIds`, `timeoutSec?` | 等待任一给定请求，至多 100 个；未传 `timeoutSec` 默认 120 秒，正常建议 60–180 秒短等待。超时后以原 ID 续等，不重发；已送达但 `unverified` 时保留结果供核查 |
 | `dsh_get_events` | `sessionId?`, `requestId?` | 列出当前待答请求、未确认的最终回执及 `status: 'supervision'` 监管事件 |
-| `dsh_ack_event` | `eventId`, `quality?` | 仅确认已审阅的最终回执并从待确认列表移除；不能用于监管事件。可选 `quality: { outcome, reason?, attempt? }`，`outcome` 为 `accepted`、`rework` 或 `takeover`，只统计已反馈的结果 |
-| `dsh_review_progress` | `eventId`, `action` | 仅处理当前 `status: 'supervision'` 事件；`action` 为 `progress`/`correct`/`continue`，成功后仅返回 `ok`、`requestId`、`supervision` |
+| `dsh_ack_event` | `eventId`, `quality?` | 仅确认已审阅的最终回执并从待确认列表移除；不能用于监管事件。可选 `quality: { outcome, reason?, attempt? }`；`outcome` 为 `accepted`、`rework`、`takeover`、`assisted`、`superseded`、`cancelled`，只统计已反馈的结果。基础通过率分母为 `accepted+rework+takeover`，按任务类型及等级交叉汇总（如 `byTaskType.write.byEffort`） |
+| `dsh_review_progress` | `eventId`, `action`, `instruction?` | 仅处理当前 `status: 'supervision'` 事件；`action` 为 `progress`/`correct`/`continue`。`correct` 可带 `instruction`（最多 2000 字符，仅 `correct` 可用），经原生下一步注入并保留原授权，状态为 `queued`/`received`/`expired`；不带时仅记录纠偏。成功后仅返回 `ok`、`requestId`、`supervision` |
 | `dsh_list_watches` | 无 | 查看在途监听、监管状态及读取错误 |
 | `dsh_unwatch_session` | `sessionId`, `requestId?` | 省略请求 ID 时停止该会话的持续监听，指定时移除对应任务监听 |
 | `dsh_list_agents` | `parentId` | 以候选主会话 ID 核实归属、可复用直接子代理及并发余量 |
 | `dsh_create_agent` | `provider`, `model`, `reasoningEffort`, `parentId`, `name`, `task`, `title?`, `writeScope?`, `backupDir?`, `duty?`, `replaces?`, `readOnlyRoot?`, `timeoutSec?`, `background?` | 缺少合适可复用子代理时，由 Codex 直接新建可续接子代理并派任务；`replaces` 仅新建时传旧子 ID，只记录关联 |
-| `dsh_stop_agent` | `sessionId`, `requestId` | 仅在复核确有必要时停止匹配的 Codex 在途请求；之后仍需等待最终回执并确认容量释放 |
+| `dsh_stop_agent` | `sessionId`, `requestId` | 仅在复核确有必要时停止匹配的 Codex 在途请求；之后仍需等待最终回执并确认容量释放。已结束的请求返回 `already_completed`，应保留原请求并核对终态结果，不得重发 |
 
 ### 默认委派与旧事项兼容
 
@@ -50,7 +50,7 @@
 - **调度归属。** MCP 服务为 `dsh_send_task`、`dsh_create_agent`、`dsh_create_test_session` 强制注入该进程稳定的 `schedulerId`（优先 `CODEX_THREAD_ID`，否则进程内 UUID），不采用调用方提供的值。新的写入派发若遇到同项目其他非空 `schedulerId` 的在途任务会被拒绝；`writeScope: []` 的只读派发不触发此检查。同一 `schedulerId` 仍按 `writeScope` 校验，缺少 `schedulerId` 的旧任务仅沿用原范围检查。
 - **旧事项只做兼容。** Codex 调用 `dsh_delegate` 派发新任务会被拒绝；Codex 仍可用 `dsh_topics`、`dsh_trial_status`、`dsh_trial_review` 查询、核对和审阅历史，其他客户端可继续旧流程。旧事项使用独立的 headless profile 与账本，不会自动挂接新的主会话、子代理或调度记录，也不自动迁移，历史记录保留。
 - **派发记录与验收。** `dsh_resume` 返回的 `delegation` 按项目汇总：`pending` 为本项目仍在途的 Codex 请求数；`finished` 为保留的已结束请求数；`children` 为其中已结束的子请求数；`parallel` 为派发时同项目另有在途 Codex 请求的已结束记录条数，仅说明插件当时观察到重叠，不能证明真实同时运行。`records` 为最近已结束记录，全局最多保留 100 条，含 `requestId`、`sessionId`、子请求的 `parentId`、`status`、`parallel`、`writeScope`；按 `requestId` 去重，只计 `dsh-agent-codex-` 前缀。`dsh_ack_event` 仅停止等待，不删除已结束记录，重启后仍保留；确认、查询、监听和拒绝不计入派发记录，不保存任务正文。插件只能观察经过自身的派发，无法拦截 Codex 外部编辑。交付须按请求 ID 核对真实分工、并行或串行原因及自做原因；验收未通过的退回原 Agent 修复，不重复派发已受理的任务。
-- **新连接生效。** 工具清单、工具说明及初始化规则随新的 stdio 连接生效。保存配置或热加载 DSH 插件不会刷新旧 MCP 连接；Codex 需重启或重新连接 `dsh_agent` MCP 服务，重新完成 `initialize` 并读取 `tools/list`（0.3.0 当前为 27 个工具）。
+- **新连接生效。** 工具清单、工具说明及初始化规则随新的 stdio 连接生效。保存配置或热加载 DSH 插件不会刷新旧 MCP 连接；Codex 需重启或重新连接 `dsh_agent` MCP 服务，重新完成 `initialize` 并读取 `tools/list`（0.4.0 当前为 27 个工具）。
 
 ### 普通会话的只读调研、命名和历史
 
@@ -126,12 +126,15 @@
 { "eventId": "<已审阅结果的 eventId>" }
 ```
 
-### 0.3.0：批量派发、任一等待与状态
+### 批量派发、任一等待与状态
+
+0.3.0 引入批量派发与任一等待；0.4.0 增加增量状态、受控纠偏和质量口径。
 
 - **并行批量。** `dsh_dispatch_batch({tasks})` 的每项使用与 `dsh_send_task` 相同的参数，自动以后台方式并行派发；逐项返回 `results`、`retrySafe` 和 `unknown`。已送达的任务不要重复派发；`unknown` 或送达状态不明时先查原请求与现场。受容量或写入冲突限制的任务不能并发，按返回结果分批续派。
-- **等待任一请求。** `dsh_wait_any({requestIds, timeoutSec})` 一次等待至多 100 个请求，任一有最终或监管事件即返回。等待超时后仍应使用原请求 ID 继续等待，不重发任务。已送达但 `unverified` 的回执应保留结果并核对，不能在状态不明时重试派发。
-- **按需查看状态。** `dsh_status({root})` 默认只返回简短状态；`dsh_status({root, detail: true})` 返回 `records`、监管历史和 `metrics`。耗时指标中等待时间与实际执行时间可能重叠，不能相加当作墙钟耗时。
-- **确认并记录质量。** `dsh_ack_event` 可附带 `quality: {outcome, reason?, attempt?}`；`outcome` 为 `accepted`、`rework` 或 `takeover`。指标只统计已反馈的结果；未反馈不猜测。确认最终回执不会删除派发记录。
+- **等待任一请求。** `dsh_wait_any({requestIds, timeoutSec})` 一次等待至多 100 个请求，任一有最终或监管事件即返回；未传 `timeoutSec` 默认 120 秒，正常建议 60–180 秒短等待。等待超时后仍应使用原请求 ID 继续等待，不重发任务。已送达但 `unverified` 的回执应保留结果并核对，不能在状态不明时重试派发。
+- **增量状态（0.4.0）。** `dsh_status({root,requestIds?,since?,includeHistory?,detail?})` 默认精简；`requestIds` 为 1～100 个非空请求 ID，`since` 传上次响应的 `cursor`，须保持同一查询范围。返回仅改变的数组行及 `removed`（按旧 ID 列出 `active`/`events`/`records`），无变更返回 `unchanged: true` 及 `pending`/`finished`；`metrics` 未变省略。最多保留 128 个快照；无效、过期或跨 scope 的游标回退完整视图，过期带 `reset: true`。旧调度者的已结束结果只计入 `historicalEvents`，传 `includeHistory` 或点名 `requestIds` 可查；`detail: true` 仅用于明确的历史或质量复盘，不作日常轮询。耗时指标中等待与实际执行可能重叠，不能相加当作墙钟耗时。
+- **受控纠偏（0.4.0）。** `dsh_review_progress` 的 `correct` 可带 `instruction`（最多 2000 字符，仅 `correct` 可用），经原生下一步注入并保留原授权；注入状态为 `queued`、`received` 或 `expired`。不带 `instruction` 时仅记录纠偏。禁止用 `dsh_ack_event` 确认或清除监管事件。失败时先人工核对现场，再受控停止并缩小范围续派。
+- **质量与指标（0.4.0）。** `dsh_ack_event` 可附带 `quality: {outcome, reason?, attempt?}`；`outcome` 支持 `accepted`、`rework`、`takeover`、`assisted`（采纳且有补充）、`superseded`（重复或被替代）、`cancelled`（取消）。基础通过率分母为 `accepted+rework+takeover`，其余三种不混入。指标区分只读与写入、首次写入与后续进度，并按任务类型及思考等级交叉汇总（如 `byTaskType.write.byEffort`）；只统计已反馈结果，未反馈不猜测。确认最终回执不会删除派发记录。
 
 ## 配置与运行机制
 
@@ -159,7 +162,7 @@ Codex ── MCP 标准输入输出 ── mcp-server.mjs
 | DSH `portFallback` | `true` | 端口占用时顺序尝试后续 20 个端口，设为 `false` 可关闭 |
 | DSH `discoveryFile` | `~/.dsh/dsh-agent-plugin.json` | 连接信息文件。自定义时请指定绝对路径 |
 | MCP `DSH_AGENT_PLUGIN_FILE` | 同上 | 自定义连接信息文件时，MCP 进程的这个环境变量必须指向同一文件 |
-| 工具 `timeoutSec` | `43200` | 发送、创建测试会话和等待事件均支持 1～43200 秒。提前完成会立即返回 |
+| 工具 `timeoutSec` | 发送、创建测试会话和等待事件默认 `43200`；`dsh_wait_any` 默认 `120` | 支持 1～43200 秒，提前完成会立即返回；`dsh_wait_any` 未传时默认 120 秒，正常建议 60–180 秒续等 |
 | HTTP 等待预算 | 工具等待时间加 300 秒 | 长任务默认最多 12 小时 5 分钟 |
 | Codex `tool_timeout_sec` | 建议 `43800` | 给外层工具调用留出余量，配置在 Codex 的服务条目中 |
 
@@ -168,8 +171,8 @@ Codex ── MCP 标准输入输出 ── mcp-server.mjs
 ### 监管事件与审阅
 
 - **30 秒巡检与检查点。** 只对具备 `projectRoot`、`startedAt` 的 Codex 在途任务生效；基线后的 `session/event` 即时更新监管，每 30 秒 tick 使用 `inputs.events()` 的等待授权状态并持久化周期/告警状态。无进展 5、10、15 分钟及累计运行 15、30、60 分钟依次触发检查、警示、介入；相同工具参数 5 次、相同错误 3 次、同一文件读取 5 次或连续 30 步无进展也触发检查。新 `signal` 递增生成 `status: 'supervision'` 事件；等待授权或提问时暂停计时。逐条事件不写盘，只有周期或告警等需要时持久化；异常写入 `errors`。
-- **审阅动作。** `dsh_review_progress` 按 `eventId` 和 `action` 处理当前监管：`progress` 核实已达成里程碑，`correct` 记录纠偏并重新观察，`continue` 批准继续。成功仅返回 `ok`、`requestId`、`supervision`。只有当前未处理的 `eventId` 可审阅；审阅后旧信号不再出现，后续 `signal` 增长才产生新事件；重复审阅会被拒绝，`dsh_ack_event` 不会清除监管事件。纠偏后再次停滞会提示重调度（reschedule）。
-- **终态与停止。** 终态回执产生后移除监管事件，最终回执仍用 `dsh_ack_event` 确认。不得因告警或超时盲目重发或自动停止；确有必要且确认安全时，才用 `dsh_stop_agent` 停止当前匹配请求并等待终态、确认容量释放，之后让原代理缩小范围并降低一级 `reasoningEffort` 续派，仍停滞才重排。
+- **审阅动作。** `dsh_review_progress` 按 `eventId` 和 `action` 处理当前监管：`progress` 核实已达成里程碑，`correct` 记录纠偏并重新观察，`continue` 批准继续。`correct` 可带 `instruction`（最多 2000 字符，仅 `correct` 可用），经原生下一步注入并保留原授权，状态为 `queued`、`received` 或 `expired`；不带时仅记录纠偏。成功仅返回 `ok`、`requestId`、`supervision`。只有当前未处理的 `eventId` 可审阅；审阅后旧信号不再出现，后续 `signal` 增长才产生新事件；重复审阅会被拒绝，禁止用 `dsh_ack_event` 确认或清除监管事件。纠偏后再次停滞会提示重调度（reschedule）。
+- **终态与停止。** 终态回执产生后移除监管事件，最终回执仍用 `dsh_ack_event` 确认。不得因告警、超时或失败盲目重发或自动停止；失败时先人工核对现场，确有必要且确认安全时，才用 `dsh_stop_agent` 停止当前匹配请求并等待终态、确认容量释放，之后让原代理缩小范围并降低一级 `reasoningEffort` 续派，仍停滞才重排。若停止返回 `already_completed`，表示原请求在停止前已自然结束，应保留原请求并核对终态结果，不能视为重发许可。
 
 ### 文件与隐私
 
@@ -181,7 +184,7 @@ Codex ── MCP 标准输入输出 ── mcp-server.mjs
 
 | 现象 | 检查方法 |
 | --- | --- |
-| Codex 找不到工具，或工具说明、委派规则仍是旧版 | 检查 Node.js 和 `mcp-server.mjs` 的绝对路径，运行[安装指南](./INSTALL.md)中的 `tools/list` 示例，0.3.0 当前应为 27 个工具；重启 Codex 或重新连接 `dsh_agent` MCP 服务，以新 stdio 连接重新初始化。保存配置或热加载 DSH 插件不会刷新旧连接 |
+| Codex 找不到工具，或工具说明、委派规则仍是旧版 | 检查 Node.js 和 `mcp-server.mjs` 的绝对路径，运行[安装指南](./INSTALL.md)中的 `tools/list` 示例，0.4.0 当前应为 27 个工具；重启 Codex 或重新连接 `dsh_agent` MCP 服务，以新 stdio 连接重新初始化。保存配置或热加载 DSH 插件不会刷新旧连接 |
 | 工具存在但连接失败 | 检查 DSH 是否已启动，目录联接是否指向仓库根目录，桌面配置是否启用插件，两端是否读取同一连接文件 |
 | 会话列表与侧栏不同 | 检查是否已归档、是否为子会话。未分组且无法读取来源的会话可能被过滤 |
 | DSH 已结束但没收到结果 | 先查未确认事件，再查监听错误和会话历史。若出现 `readSession` 未就绪错误，等 DSH 启动完成后核对历史，再为后续回合建立监听 |
@@ -210,6 +213,7 @@ node --test
 | [index.js](./index.js) | DSH 宿主入口、会话操作和本机 HTTP 服务 |
 | [mcp-server.mjs](./mcp-server.mjs) | MCP 工具声明与请求转发 |
 | [lib/monitor.js](./lib/monitor.js) | 回合匹配、事件持久化和确认 |
+| [lib/status-delta.js](./lib/status-delta.js) | `dsh_status` 增量快照、游标与 `removed`/`unchanged` 计算 |
 | [lib/supervision.js](./lib/supervision.js) | 30 秒监管检查点与审阅动作 |
 | [lib/team.js](./lib/team.js) | 项目接管档案、职责、替代关系、执行模型与用户模型选择证据 |
 | [lib/interactions.js](./lib/interactions.js) | 原生提问、单次授权和超时交接 |

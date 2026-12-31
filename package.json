@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-agent-plugin",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Codex MCP bridge and persistent DSH topic-agent scheduler.",
@@ -10,7 +10,7 @@
     "./client": "./client.js"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test \"tests/*.test.mjs\""
   },
   "dsh": {
     "client": {
